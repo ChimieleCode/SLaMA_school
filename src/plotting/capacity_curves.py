@@ -1,33 +1,98 @@
+"""
+Plots of capacity curves and of their comparison with the seismic demand (ADRS).
+
+`plot_base_shear` draws base shear [kN] against displacement [m]; `plot_ADRS` draws the capacity in
+the acceleration-displacement plane [g, m] with the SLV (and SLD) spectra scaled by IS-V.
+
+Changes from Michele's original implementation (commit 1a29efe):
+- Imports `FrameCapacity` from `src.capacity.results`; the old `src.capacity.capacity` module did not
+  exist, so the module could not be imported.
+- Reads the `FrameCapacity` curve fields (`disp`, `base_shear`, `mass`); objects with
+  `yielding`/`ultimate`/`base_shear`/`acc_capacity` attributes are still accepted, as `_LegacyCapacity`
+  (pending deprecation: it is a parameter type, so it cannot carry the `deprecated` decorator; no current
+  code produces such objects, pass a `FrameCapacity` instead).
+- Spectra are sampled with the vectorised `get_spectral_accelerations` and `get_spectral_displacements`.
+- `colors` and `save_path` are optional (`None` defaults, no mutable default); y label fixed to [kN]
+  (was [kNm]); docstrings in Google style.
+"""
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, List
+from typing import Any, Protocol
+
 import matplotlib.pyplot as plt
+import numpy as np
 
-from src.capacity.capacity import FrameCapacity
+from src.capacity.results import FrameCapacity
 from src.hazard import SeismicHazard
+from src.performance.capacity_demand import G
 
-def plot_base_shear(capacity_curves: List[FrameCapacity],
-                    colors: List[Any] = list(),
-                    save_path: Path = None) -> None:
+
+class _LegacyCapacity(Protocol):
+    """
+    Pre-FrameCapacity layout: three-point curve with a flat plateau (displacement [m], base shear [kN])
+
+    Pending deprecation: kept for old capacity objects only; use `FrameCapacity`.
+    """
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def yielding(self) -> float: ...
+
+    @property
+    def ultimate(self) -> float: ...
+
+    @property
+    def base_shear(self) -> float: ...
+
+    @property
+    def acc_capacity(self) -> float: ...
+
+
+def _base_shear_curve(capacity: FrameCapacity | _LegacyCapacity) -> tuple[Sequence[float], Sequence[float]]:
+    """Displacements [m] and base shears [kN] of the curve"""
+    if isinstance(capacity, FrameCapacity):
+        return capacity.disp, capacity.base_shear
+    return [0, capacity.yielding, capacity.ultimate], [0, capacity.base_shear, capacity.base_shear]
+
+
+def _adrs_curve(capacity: FrameCapacity | _LegacyCapacity) -> tuple[Sequence[float], Sequence[float]]:
+    """Displacements [m] and spectral accelerations [g] of the curve"""
+    if isinstance(capacity, FrameCapacity):
+        return capacity.disp, [base_shear / capacity.mass / G for base_shear in capacity.base_shear]
+    return [0, capacity.yielding, capacity.ultimate], [0, capacity.acc_capacity, capacity.acc_capacity]
+
+
+def plot_base_shear(capacity_curves: list[FrameCapacity | _LegacyCapacity],
+                    colors: list[Any] | None = None,
+                    save_path: Path | None = None) -> None:
     """
     Plots the capacity curves
-    
-    :params capacity_curves: list of capacity curves to be plotted
-    
-    :paramns colors: list of colors for each curve, colors must be defined according to pyplot lib
 
-    :params save_path: path where the figure is going to be saved, if omitted, figure will only be displayed
+    Args:
+        capacity_curves (list): capacity curves to be plotted [m, kN]
+        colors (list, optional): color of each curve, as defined by matplotlib; curves without
+            a color are not drawn
+        save_path (Path, optional): path where the figure is saved; if omitted, the figure is displayed
+
+    Returns:
+        None
     """
-    
+
+    if colors is None:
+        colors = []
+
     for capacity, color in zip(capacity_curves, colors):
+        disp, base_shear = _base_shear_curve(capacity)
         plt.plot(
-            [0, capacity.yielding, capacity.ultimate],
-            [0, capacity.base_shear, capacity.base_shear],
+            disp,
+            base_shear,
             label=capacity.name,
             color=color
         )
-    
-    plt.title(f'Capacity Curves')
-    plt.ylabel('Base Shear [kNm]')
+
+    plt.title('Capacity Curves')
+    plt.ylabel('Base Shear [kN]')
     plt.xlabel('Displacement [m]')
     plt.legend()
     plt.xlim(left = 0)
@@ -44,31 +109,31 @@ def plot_base_shear(capacity_curves: List[FrameCapacity],
     plt.clf()
 
 
-def plot_ADRS(capacity: FrameCapacity, 
-              SLV_spectra: SeismicHazard, 
-              IS_V: float, 
-              SLD_spectra: SeismicHazard = None, 
+def plot_ADRS(capacity: FrameCapacity | _LegacyCapacity,
+              SLV_spectra: SeismicHazard,
+              IS_V: float,
+              SLD_spectra: SeismicHazard | None = None,
               IS_D: float = 1.,
-              save_path: Path = None) -> None:
+              save_path: Path | None = None) -> None:
     """
     Plots the ADRS spectra for the capacity curve
-    
-    :params capacity_curve: Capacity curve object containing the data to plot
-    
-    :params SLV_spectra: SismicHazard object containing data on SLV spectra
 
-    :params IS_V: IS-V ratio for the given capacity curve
-    
-    :params SLD_spectra: SismicHazard object containing data on SLD spectra
+    Args:
+        capacity (FrameCapacity | _LegacyCapacity): capacity curve [m, kN]
+        SLV_spectra (SeismicHazard): life-safety spectrum
+        IS_V (float): IS-V ratio of the capacity curve, which scales the SLV (and SLD) spectra [-]
+        SLD_spectra (SeismicHazard, optional): damage-limit spectrum
+        IS_D (float, optional): IS-D ratio of the capacity curve [-]. Not used by the plot.
+        save_path (Path, optional): path where the figure is saved; if omitted, the figure is displayed
 
-    :params IS_D: IS-D ratio for the given capacity curve
-
-    :params save_path: path where the figure is going to be saved, if omitted, figure will only be displayed
+    Returns:
+        None
     """
     # Plot capacity curve
+    spectral_disp, spectral_acc = _adrs_curve(capacity)
     plt.plot(
-        [0, capacity.yielding, capacity.ultimate],
-        [0, capacity.acc_capacity, capacity.acc_capacity],
+        spectral_disp,
+        spectral_acc,
         label='SLaMA',
         color='r'
     )
@@ -76,9 +141,9 @@ def plot_ADRS(capacity: FrameCapacity,
         max_period=3.,
         npoints=40
     )
-    disp_SLV = [SLV_spectra.get_spectral_displacement(period, 0.1) for period in periods_SLV]
-    disp_SLV.append(disp_SLV[-1])
-    acc_SLV = [SLV_spectra.get_spectral_acceleration(period, 0.1) for period in periods_SLV] + [0.]
+    disp_SLV = np.asarray(SLV_spectra.get_spectral_displacements(periods_SLV, 0.1))
+    disp_SLV = np.append(disp_SLV, disp_SLV[-1])
+    acc_SLV = np.append(SLV_spectra.get_spectral_accelerations(periods_SLV, 0.1), 0.)
     # Plot SLV unscaled
     plt.plot(
         disp_SLV,
@@ -88,8 +153,8 @@ def plot_ADRS(capacity: FrameCapacity,
         linestyle='--'
     )
     plt.plot(
-        [disp * IS_V for disp in disp_SLV],
-        [acc * IS_V for acc in acc_SLV],
+        disp_SLV * IS_V,
+        acc_SLV * IS_V,
         label='SLV scaled',
         color='k'
     )
@@ -98,9 +163,9 @@ def plot_ADRS(capacity: FrameCapacity,
             max_period=3.,
             npoints=40
         )
-        disp_SLD = [SLD_spectra.get_spectral_displacement(period, 0.1) for period in periods_SLD]
-        disp_SLD.append(disp_SLD[-1])
-        acc_SLD = [SLD_spectra.get_spectral_acceleration(period, 0.1) for period in periods_SLD] + [0.]
+        disp_SLD = np.asarray(SLD_spectra.get_spectral_displacements(periods_SLD, 0.1))
+        disp_SLD = np.append(disp_SLD, disp_SLD[-1])
+        acc_SLD = np.append(SLD_spectra.get_spectral_accelerations(periods_SLD, 0.1), 0.)
         plt.plot(
             disp_SLD,
             acc_SLD,
@@ -109,13 +174,13 @@ def plot_ADRS(capacity: FrameCapacity,
             linestyle='--'
         )
         plt.plot(
-            [disp * IS_V for disp in disp_SLD],
-            [acc * IS_V for acc in acc_SLD],
+            disp_SLD * IS_V,
+            acc_SLD * IS_V,
             label='SLD scaled',
             color='k'
         )
-    
-    plt.title(f'ADRS')
+
+    plt.title('ADRS')
     plt.ylabel('Spectral Acceleration [g]')
     plt.xlabel('Spectral Displacement [m]')
     plt.legend()
@@ -126,5 +191,5 @@ def plot_ADRS(capacity: FrameCapacity,
         plt.savefig(save_path)
     else:
         plt.show()
-    
+
     plt.clf()

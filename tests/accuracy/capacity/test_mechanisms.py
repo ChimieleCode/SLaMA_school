@@ -1,11 +1,19 @@
+"""
+Tests of the beam, column and mixed sidesway mechanisms against hand-built equilibrium and golden data.
+
+Added before the refactor as a regression net (commit 23d2015); changes since:
+- Adapted to the renamed APIs: `FrameCapacity` in `src.capacity.results`, `End` argument of
+  `moment_rotation`, `shear_interaction` keyword and `length`; test classes renamed `*Sideways*`.
+"""
 import unittest
 import warnings
 
 import numpy as np
 
-from model.data_models import FrameCapacity
-from model.enums import Direction, ElementType
 from src.capacity import beam_sidesway, column_sidesway, mixed_sidesway
+from src.capacity.results import FrameCapacity
+from src.elements.protocols import End
+from src.enums import Direction, ElementType
 from tests.support import fixtures as fx
 from tests.support import snapshots
 
@@ -14,16 +22,16 @@ def base_nodes(frame):
     return [frame.get_node_id(0, vertical) for vertical in range(frame.verticals)]
 
 
-class ColumnSidewayTests(unittest.TestCase):
+class ColumnSideswayTests(unittest.TestCase):
     """Column sidesway: the base columns reach their capacity; H_eff = H_top / 2."""
 
     @classmethod
     def setUpClass(cls):
-        cls.frame, cls.factory, _ = fx.build_small_model()
+        cls.frame, cls.factory = fx.build_small_model()
         cls.capacity = column_sidesway(sub_factory=cls.factory, frame=cls.frame)
         cls.results = [
             cls.factory.get_subassembly(node).above_column.moment_rotation(
-                Direction.Positive, axial=cls.factory.get_subassembly(node).axial
+                End.I, Direction.Positive, axial=cls.factory.get_subassembly(node).axial
             )
             for node in base_nodes(cls.frame)
         ]
@@ -47,18 +55,18 @@ class ColumnSidewayTests(unittest.TestCase):
         self.assertIsInstance(self.capacity, FrameCapacity)
 
 
-class BeamSidewayTests(unittest.TestCase):
+class BeamSideswayTests(unittest.TestCase):
     """Beam sidesway: all beams hinge at both ends; columns contribute only at the base."""
 
     @classmethod
     def setUpClass(cls):
-        cls.frame, cls.factory, _ = fx.build_small_model()
+        cls.frame, cls.factory = fx.build_small_model()
         cls.capacity = beam_sidesway(sub_factory=cls.factory, frame=cls.frame)
 
     def assemble(self, frame, factory, direction=Direction.Positive):
         columns = sum(
             factory.get_subassembly(node).above_column.moment_rotation(
-                direction, axial=factory.get_subassembly(node).axial).mom_c
+                End.I, direction, axial=factory.get_subassembly(node).axial).mom_c
             for node in base_nodes(frame)
         )
         coupling = 0.
@@ -70,8 +78,8 @@ class BeamSidewayTests(unittest.TestCase):
                 for side, sign in ((sub.left_beam, +1), (sub.right_beam, -1)):
                     if side is None:
                         continue
-                    both = [side.moment_rotation(d, False) for d in (Direction.Positive, Direction.Negative)]
-                    shear = sum(r.mom_c for r in both) / side.get_element_lenght()
+                    both = [side.moment_rotation(End.I, d, shear_interaction=False) for d in (Direction.Positive, Direction.Negative)]
+                    shear = sum(r.mom_c for r in both) / side.length
                     coupling += sign * direction * shear * x
                     yielding += [r.rot_y for r in both]
                     ultimate += [r.rot_c for r in both]
@@ -91,7 +99,7 @@ class BeamSidewayTests(unittest.TestCase):
     def test_assembly_matches_on_a_sample_frame(self):
         validated = fx.validated_sample('2')
         _, frame_input, _ = next(fx.iter_sample_frames(validated))
-        frame, factory, _ = fx.build_model(validated, frame_input)
+        frame, factory = fx.build_model(validated, frame_input)
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             capacity = beam_sidesway(sub_factory=factory, frame=frame)
@@ -107,8 +115,8 @@ class BeamSidewayTests(unittest.TestCase):
         self.assertLess(self.capacity.disp[1], self.capacity.disp[2])
 
     def test_stronger_beams_increase_the_mechanism_strength(self):
-        _, weak_factory, _ = fx.build_small_model(beam={'As': 0.0003, 'As1': 0.0002})
-        weak_frame, _, _ = fx.build_small_model()
+        _, weak_factory = fx.build_small_model(beam={'As': 0.0003, 'As1': 0.0002})
+        weak_frame, _ = fx.build_small_model()
         strong = self.capacity
         weak = beam_sidesway(sub_factory=weak_factory, frame=weak_frame)
         self.assertGreater(strong.base_shear[1], weak.base_shear[1])
@@ -120,17 +128,17 @@ class BeamSidewayTests(unittest.TestCase):
         self.assertAlmostEqual(negative.base_shear[1], self.capacity.base_shear[1], places=9)
 
     def test_direction_matters_through_asymmetric_base_columns(self):
-        frame, factory, _ = fx.build_small_model(column={'As': 0.0004, 'As1': 0.0002})
+        frame, factory = fx.build_small_model(column={'As': 0.0004, 'As1': 0.0002})
         positive = beam_sidesway(sub_factory=factory, frame=frame)
         negative = beam_sidesway(sub_factory=factory, frame=frame, direction=Direction.Negative)
         self.assertNotAlmostEqual(positive.base_shear[1], negative.base_shear[1], places=6)
 
 
-class MixedSidewayTests(unittest.TestCase):
+class MixedSideswayTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.frame, cls.factory, _ = fx.build_small_model()
+        cls.frame, cls.factory = fx.build_small_model()
         cls.shear = mixed_sidesway(sub_factory=cls.factory, frame=cls.frame)
         cls.no_shear = mixed_sidesway(sub_factory=cls.factory, frame=cls.frame, consider_shear_interaction=False)
 
@@ -158,7 +166,7 @@ class MixedSidewayTests(unittest.TestCase):
         rotations_y, rotations_c = [], []
         for node in base_nodes(self.frame):
             sub = self.factory.get_subassembly(node)
-            mr = sub.above_column.moment_rotation(Direction.Positive, axial=sub.axial)
+            mr = sub.above_column.moment_rotation(End.I, Direction.Positive, axial=sub.axial)
             rotations_y.append(mr.rot_y)
             rotations_c.append(mr.rot_c)
         for node in range(self.frame.verticals, self.frame.get_node_count()):
@@ -174,7 +182,7 @@ class MixedSidewayTests(unittest.TestCase):
         moments = {}
         for node in base_nodes(frame):
             sub = factory.get_subassembly(node)
-            moments[node] = sub.above_column.moment_rotation(Direction.Positive, axial=sub.axial).mom_c
+            moments[node] = sub.above_column.moment_rotation(End.I, Direction.Positive, axial=sub.axial).mom_c
         for node in range(frame.verticals, frame.get_node_count()):
             moments[node] = factory.get_subassembly(node).get_hierarchy().beam_eq
 
@@ -183,14 +191,14 @@ class MixedSidewayTests(unittest.TestCase):
             sub = factory.get_subassembly(node)
             vertical = frame.get_node_vertical(node)
             if sub.left_beam is not None:
-                coupling[vertical] += (moments[node - 1] + moments[node]) / sub.left_beam.get_element_lenght()
+                coupling[vertical] += (moments[node - 1] + moments[node]) / sub.left_beam.length
             if sub.right_beam is not None:
-                coupling[vertical] -= (moments[node + 1] + moments[node]) / sub.right_beam.get_element_lenght()
+                coupling[vertical] -= (moments[node + 1] + moments[node]) / sub.right_beam.length
         otm = sum(coupling[v] * x for v, x in enumerate(frame.get_lengths())) + sum(moments[n] for n in base_nodes(frame))
         self.assertAlmostEqual(self.shear.base_shear[1] / (otm / frame.forces_effective_height), 1., places=12)
 
     def test_stronger_beams_do_not_reduce_strength_when_beams_are_governing(self):
-        weak_frame, weak_factory, _ = fx.build_small_model(beam={'As': 0.0003, 'As1': 0.0002})
+        weak_frame, weak_factory = fx.build_small_model(beam={'As': 0.0003, 'As1': 0.0002})
         weak = mixed_sidesway(sub_factory=weak_factory, frame=weak_frame)
         self.assertGreaterEqual(self.shear.base_shear[1], weak.base_shear[1])
 

@@ -1,0 +1,25 @@
+# Analysis file of a single frame: run it with
+#
+#     python main.py examples/single_frame/analysis.yaml
+#
+# Relative paths are resolved against the folder of this file. Unknown keys are errors.
+
+# Kind of analysis (required): multiframe (main_multiframe.py) | single_frame (main.py)
+kind: single_frame
+
+# Structural data (required): single-frame JSON file with the keys `name` (optional label),
+# `materials`, `sections` and the frame data `L`, `H`, `m`, `loads`, `columns`, `beams`; they are
+# described in examples/multiframe/analysis.yaml (a building holds `frames` instead of the frame data).
+input: frame.json
+
+output:
+  # Results JSON: `name`, `capacity` (name, effective mass [t], curve of [displacement [m],
+  # base shear [kN]] points) and `mass` (total floor mass of the frame [t]). (required)
+  results: results/capacity.json
+  # Folder for `frame.csv`, the capacity of every node; null skips it. (optional)
+  subassemblies: null
+
+# Analysis options: optional. Same keys and defaults as in examples/multiframe/analysis.yaml,
+# where each one is described. Only what differs from the defaults is needed:
+analysis:
+  mechanism: column_sidesway

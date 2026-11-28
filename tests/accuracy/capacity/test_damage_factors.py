@@ -1,14 +1,20 @@
+"""
+Tests of the damage modification factors of joints and elements (Di Ludovico et al. 2013).
+
+Added before the refactor as a regression net (commit 23d2015); changes since:
+- `ElementType` is imported from `src.enums` (was `model.enums`); the checks are unchanged.
+"""
 import itertools
 import unittest
 
 import numpy as np
 
-from model.enums import ElementType
 from src.capacity.damaged_slama import (
     MOD_FACTORS_PLAIN_BARS,
     element_mod_factors,
     joint_mod_factors,
 )
+from src.enums import ElementType
 
 
 class JointModificationFactorTests(unittest.TestCase):

@@ -1,16 +1,16 @@
+"""
+Tests of the JSON round trip and of the numerical helpers `intersection` and `analytical_intersection`.
+
+Added before the refactor as a regression net (commit 23d2015); changes since:
+- JSON helpers imported from `src.io.files`; the tests of `import_configuration` were removed with it.
+"""
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from model import config
-from src.utils import (
-    analytical_intersection,
-    export_to_json,
-    import_configuration,
-    import_from_json,
-    intersection,
-)
+from src.io.files import export_to_json, import_from_json
+from src.utils import analytical_intersection, intersection
 
 
 class JsonRoundTripTests(unittest.TestCase):
@@ -40,24 +40,6 @@ class JsonRoundTripTests(unittest.TestCase):
             path.write_text('{not json')
             with self.assertRaises(json.JSONDecodeError):
                 import_from_json(path)
-
-
-class ImportConfigurationTests(unittest.TestCase):
-
-    def test_returns_plain_dict_without_object_hook(self):
-        cfg = import_configuration(config.CONFIG_PATH)
-        self.assertEqual(set(cfg), {'nodes', 'element_settings', 'subassembly_settings'})
-        self.assertEqual(cfg['nodes']['compression_kj_value'], 0.6)
-
-    def test_object_hook_receives_top_level_keys_as_kwargs(self):
-        cfg = import_configuration(config.CONFIG_PATH, object_hook=config.MNINTConfig)
-        self.assertIsInstance(cfg, config.MNINTConfig)
-
-    def test_reads_arbitrary_yaml(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'c.yaml'
-            path.write_text('a: 1\nb:\n  - 2\n  - 3\n')
-            self.assertEqual(import_configuration(path), {'a': 1, 'b': [2, 3]})
 
 
 class AnalyticalIntersectionTests(unittest.TestCase):

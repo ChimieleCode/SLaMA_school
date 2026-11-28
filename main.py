@@ -1,204 +1,94 @@
+"""
+Capacity curve of a single frame, from an analysis file to a results JSON file.
+
+Usage (from any folder):
+
+    python main.py path/to/analysis.yaml
+
+The analysis YAML (`kind: single_frame`) names the single-frame JSON file (see
+`examples/single_frame/`), the output locations and, optionally, the analysis options (same as
+`main_multiframe.py`).
+
+The results JSON holds `name` (of the frame), `capacity` (name, effective mass [t] and curve of
+(displacement [m], base shear [kN])) and `mass` (total mass of the floors of the frame [t]).
+When `output.subassemblies` is set, `frame.csv` with the subassembly capacities is written there.
+A short summary is printed.
+
+Changes from Michele's original implementation (commit 1a29efe):
+- Rewritten: the original was an exploratory script with hard-coded paths (`Inputs/Frame.json`,
+  `Sections.json`, `Materials.json`, which do not exist) that could not even be imported.
+  It computed several mechanisms (beam, column, mixed and damaged variants) and printed them.
+- Now a command line tool like `main_multiframe.py`: one analysis YAML, validated `SingleFrameInput`,
+  strategies injected from `AnalysisSettings`, one mechanism selected by `analysis.mechanism`.
+- Reuses `compute_capacity_curve`, `check_kind` and `cli` of `main_multiframe.py`; the performance
+  assessment (IS-V, IS-D, PAM) is no longer run here.
+"""
 from pathlib import Path
 
-from model.enums import Direction, ElementType
-from model.validation import (Regular2DFrameInput, BasicSectionCollectionInput,
-                              SimpleMaterialInput, NTC2018HazardInput)
-from src.steel import Steel   # does not see the package
-from src.concrete import Concrete
-from src.sections.basic_section import BasicSection
-from src.frame import RegularFrameBuilder
-from src.elements.basic_element import BasicElement
-from src.subassembly import SubassemblyFactory
-from src.hazard import NTC2018SeismicHazard
-from src.frame.regular_frame import RegularFrame
-
-from src.scripts import convert_to_section_collection
-from src.utils import export_to_json, import_from_json
-from src.performance import compute_ISV, compute_ISD
-from src.capacity import (column_sidesway, beam_sidesway, mixed_sidesway,
-                          mixed_sidesway_sub_stiff, damaged_sidesway_sub_stiff, damaged_mixed_sidesway)
+from main_multiframe import DIRECTIONS, check_kind, cli, compute_capacity_curve
+from src.io.files import OutputPaths, export_to_json, load_analysis, load_single_frame
+from src.io.schemas import AnalysisKind, AnalysisOptions, SingleFrameInput
+from src.settings import MECHANISMS, AnalysisSettings
 
 
-def main():
+def run(analysis_path: Path) -> dict:
     """
-    Main process
-    """
-    # -o-o-o-o-o- IMPORT AND VALIDATION -o-o-o-o-o-
-
-    # Import frame data
-    frame_dct = import_from_json(Path('./Inputs/Frame.json'))
-    # print(frame_dct)
-    # Validate frame data
-    validated_frame = Regular2DFrameInput(
-        **frame_dct
-    )
-
-    # Import section data
-    sections_dct = import_from_json(Path('./Inputs/Sections.json'))
-    # validate section data
-    validated_sections = BasicSectionCollectionInput(
-        **sections_dct
-    )
-
-    # Import material data
-    materials_dct = import_from_json(Path('./Inputs/Materials.json'))
-    # Validate material data
-    validated_materials = SimpleMaterialInput(
-        **materials_dct
-    )
-
-    # -o-o-o-o-o- MODEL BUILDING -o-o-o-o-o-
-
-    # Instansiate material objects
-    steel = Steel(**validated_materials.steel.__dict__)
-    concrete = Concrete(**validated_materials.concrete.__dict__)
-
-    # Instanciate Section Data and visitors
-    sections = convert_to_section_collection(
-        validated_sections,
-        concrete,
-        steel,
-        section_type=BasicSection
-    )
-
-    # Build frame model
-    frame_builder = RegularFrameBuilder(
-        frame_data=validated_frame,
-        sections=sections,
-        element_object=BasicElement
-    )
-    frame_builder.build_frame()
-    frame = frame_builder.get_frame()
-
-    # Get subassemblies
-    subassemly_factory = SubassemblyFactory(frame=frame)
-
-    # -o-o-o-o-o- COMPUTE CAPACIIES -o-o-o-o-o-
-
-    # print(frame.get_effective_mass())
-
-    # Compute capacity
-    beam_SLaMA = beam_sidesway(
-        sub_factory=subassemly_factory,
-        frame=frame
-    )
-    # print(beam_SLaMA)
-    column_SLaMA = column_sidesway(
-        sub_factory=subassemly_factory,
-        frame=frame
-    )
-    # print(column_SLaMA)
-    classic_SLaMA = mixed_sidesway(
-        sub_factory=subassemly_factory,
-        frame=frame
-    )
-
-    export_subassemblies_as_csv(
-        Path('outputs/subassemplies.csv'),
-        subassemly_factory,
-        frame
-    )
-    print('Classic:', classic_SLaMA, '\n')
-    print('Beam:', beam_SLaMA, '\n')
-    print('Column:', column_SLaMA, '\n')
-    print(frame.forces_effective_height)
-    print(frame.get_delta_axial(7))
-
-
-
-def get_subassemby_hierarchy(sub_factory: SubassemblyFactory, frame: RegularFrame) -> dict[int, ElementType]:
-    """
-    Gets the subassembly mechcanism data
+    Runs the analysis described by an analysis file and writes its results
 
     Args:
-        sub_factory (SubassemblyFactory): subassembly factory
-        frame (RegularFrame): frame object
+        analysis_path (Path): analysis YAML file with `kind: single_frame`
 
     Returns:
-        dict[int: ElementType]: list of sub critical elements
+        dict: the results written to `output.results`
+
+    Raises:
+        FileNotFoundError: the analysis or the frame file is missing
+        ValueError: a file is not valid (`pydantic.ValidationError` included) or is a building file
     """
-    mechanisms = {}
-
-    for sub_id in range(frame.verticals, frame.get_node_count()):
-        subassembley = sub_factory.get_subassembly(sub_id)
-        mechanisms[sub_id] = subassembley.get_hierarchy()
-
-    return mechanisms
+    analysis = load_analysis(analysis_path)
+    check_kind(analysis, AnalysisKind.SingleFrame, 'main.py')
+    return analyze(load_single_frame(analysis.input), analysis.options, analysis.outputs)
 
 
-def export_subassemblies_as_csv(path: Path,
-                                subassemly_factory: SubassemblyFactory,
-                                frame: RegularFrame):
-    import csv
+def analyze(frame: SingleFrameInput, options: AnalysisOptions, outputs: OutputPaths) -> dict:
+    """
+    Computes the capacity curve of a frame and writes it to a JSON file
 
-    subs = get_mixed_sidesway_capacities(subassemly_factory, frame)
-    header = ['sub', 'M', 'y', 'u', 'el']
+    Args:
+        frame (SingleFrameInput): validated frame with its materials and sections
+        options (AnalysisOptions): analysis options
+        outputs (OutputPaths): results file and optional folder of the subassembly CSV
 
-    data = zip(
-        range(frame.get_node_count()),
-        [sub['moment'] for sub in subs],
-        [sub['yielding'] for sub in subs],
-        [sub['ultimate'] for sub in subs],
-        [sub['element'] for sub in subs]
+    Returns:
+        dict: the results written to `outputs.results`
+    """
+    capacity = compute_capacity_curve(
+        validated_sections=frame.sections,
+        validated_frame=frame,
+        validated_materials=frame.materials,
+        mechanism=MECHANISMS[options.mechanism],
+        settings=AnalysisSettings.from_options(options),
+        direction=DIRECTIONS[options.direction],
+        sub_export_path=outputs.subassemblies / 'frame.csv' if outputs.subassemblies else None
     )
+    results = {
+        'name': frame.name,
+        'capacity': capacity.to_dict(),
+        'mass': sum(frame.m)
+    }
+    export_to_json(outputs.results, results)
 
-    with open(path, 'w', newline='') as csvfile:
-        writer = csv.writer(csvfile)
+    print(f'{frame.name}: {capacity.name}')
+    print(f'  effective mass {capacity.mass:.1f} t, {len(capacity.disp)} curve points')
+    print(f'  peak base shear {max(capacity.base_shear):.1f} kN, ultimate displacement {capacity.disp[-1]:.4f} m')
+    print(f'  results: {outputs.results}')
+    return results
 
-        writer.writerow(header)
-        writer.writerows(data)
+
+def main(argv=None) -> int:
+    """Command line entry point: `python main.py analysis.yaml`"""
+    return cli('Capacity curve of a single frame.', run, argv)
 
 
-def get_mixed_sidesway_capacities(sub_factory: SubassemblyFactory, frame: RegularFrame, direction: Direction = Direction.Positive):
-
-    sub_capacities = [{}] * frame.get_node_count()
-    for vertical in range(frame.verticals):
-        subassembly_id = frame.get_node_id(
-                floor=0,
-                vertical=vertical
-            )
-        subassembly = sub_factory.get_subassembly(subassembly_id)
-        assert subassembly.above_column is not None
-        sub_capacities[subassembly_id] = {
-            'moment' : subassembly.above_column.moment_rotation(
-                direction=direction,
-                axial=subassembly.axial
-            ).mom_c,
-            'yielding' : subassembly.above_column.moment_rotation(
-                direction=direction,
-                axial=subassembly.axial
-            ).rot_y,
-            'ultimate' : subassembly.above_column.moment_rotation(
-                direction=direction,
-                axial=subassembly.axial
-            ).rot_c,
-            'element' : ElementType.Column
-        }
-
-    # Subassemblies
-    for sub_id in range(frame.verticals, frame.get_node_count()):
-        subassembly = sub_factory.get_subassembly(
-            sub_id
-        )
-
-        sub_capacities[sub_id] = {
-            'moment' : subassembly.get_hierarchy(direction=direction).beam_eq,
-            'yielding' : subassembly.get_hierarchy(direction=direction).rot_y,
-            'ultimate' : subassembly.get_hierarchy(direction=direction).rot_c,
-            'element' : subassembly.get_hierarchy(direction=direction).weakest
-        }
-
-    return sub_capacities
-
-# Profile Mode
 if __name__ == '__main__':
-    import cProfile
-    import pstats
-
-    with cProfile.Profile() as pr:
-        main()
-
-    stats = pstats.Stats(pr)
-    # stats.sort_stats(pstats.SortKey.TIME).print_stats()
-
-
+    raise SystemExit(main())

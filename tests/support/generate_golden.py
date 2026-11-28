@@ -1,7 +1,10 @@
-"""Regenerates tests/support/golden/*.json from the CURRENT source.
+"""
+Regenerates tests/support/golden/*.json from the CURRENT source.
 
 Run only when a numerical change is intended and reviewed:
     .venv/bin/python -m tests.support.generate_golden [name ...]
+
+Added before the refactor as a regression net (commit 23d2015); unchanged since.
 """
 import json
 import sys

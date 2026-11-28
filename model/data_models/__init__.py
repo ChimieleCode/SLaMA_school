@@ -1,1 +1,0 @@
-from .capacity import FrameCapacity

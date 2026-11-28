@@ -1,8 +1,14 @@
+"""
+Tests of the steel and concrete material objects.
+
+Added before the refactor as a regression net (commit 23d2015); changes since:
+- Imports from `src.materials`; new test of the exact yield strain and of equal steels as cache keys.
+"""
 import dataclasses
 import unittest
 
-from src.concrete import Concrete
-from src.steel import Steel
+from src.materials.concrete import Concrete
+from src.materials.steel import Steel
 
 
 class SteelTests(unittest.TestCase):
@@ -10,6 +16,11 @@ class SteelTests(unittest.TestCase):
     def test_yield_strain_is_fy_over_E(self):
         steel = Steel(name='s', fy=466000., fu=650000., E=210000000., epsilon_u=0.14)
         self.assertAlmostEqual(steel.epsilon_y, 466000. / 210000000., places=15)
+
+    def test_yield_strain_is_exact_and_equal_steels_share_a_cache_key(self):
+        make = lambda: Steel(name='s', fy=466000., fu=650000., E=210000000., epsilon_u=0.14)
+        self.assertEqual(make().epsilon_y, 466000. / 210000000.)
+        self.assertEqual({make(): 1}[make()], 1)
 
     def test_yield_strain_of_b450c(self):
         steel = Steel(name='B450C', fy=450000., fu=540000., E=200000000., epsilon_u=0.075)

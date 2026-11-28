@@ -50,15 +50,14 @@ SLaMA_school/
 │   │   ├── mixed_sway.py        # Mixed sidesway (classic)
 │   │   ├── mixed_sidesway_correctted.py  # Improved mixed sway
 │   │   └── damaged_slama.py     # Post-earthquake analysis
-│   ├── concrete/                 # Concrete material models
-│   ├── steel/                    # Steel material models
+│   ├── materials/                # Concrete and steel material models and protocols
 │   ├── sections/                 # Cross-section analysis
-│   │   └── basic_section.py     # RC section implementation
+│   │   └── rc_section.py        # RC section implementation
 │   ├── elements/                 # Structural elements
 │   ├── frame/                    # Frame modeling
 │   │   ├── regular_frame.py     # 2D frame geometry
 │   │   └── graph.py            # Topological representation
-│   ├── subassembly.py           # Joint subassembly analysis
+│   ├── subassembly/             # Joint subassembly analysis
 │   ├── hazard/                   # Seismic hazard models
 │   │   ├── hazard_spectra.py    # Abstract hazard interface
 │   │   └── code_NTC2018_spectra.py  # NTC2018 implementation
@@ -66,22 +65,24 @@ SLaMA_school/
 │   │   ├── capacity_demand.py   # ISV/ISD calculations
 │   │   └── expected_annual_loss.py  # EAL computation
 │   ├── plotting/                 # Visualization tools
-│   └── conf/config.yaml         # Configuration settings
-├── model/                        # Data models and validation
-│   ├── validation/              # Input validation schemas
-│   ├── data_models/             # Output data structures
-│   └── enums.py                 # Type definitions
-├── inputs/                       # Sample input files
+│   ├── io/                       # Boundary: pydantic schemas, files, mappers
+│   │   ├── schemas/             # Validation schemas (analysis options, structural JSON)
+│   │   ├── files.py             # Analysis YAML, structural JSON and results
+│   │   └── mappers.py           # Validated input -> domain objects
+│   └── enums.py                 # Domain enums
+├── Inputs/                       # Building JSON files; analyses/<tag>.yaml analysis files
 ├── outputs/                      # Analysis results
-├── main.py                      # Main analysis script
-├── main_multiframe.py           # Batch processing
+├── examples/                     # Documented single-frame and multi-frame examples
+├── tools/make_analysis_yaml.py  # Generates analysis YAML files for structural JSONs
+├── main.py                      # Single-frame analysis
+├── main_multiframe.py           # Multi-frame building analysis
 └── *.ipynb                      # Jupyter notebooks for analysis
 ```
 
 ## Installation
 
 ### Requirements
-- Python 3.8+
+- Python 3.12+
 - Required packages (see `requirements.txt`):
   ```
   pydantic >= 1.9.1
@@ -101,25 +102,31 @@ pip install -r requirements.txt
 
 ## Usage
 
-### Basic Analysis
-```python
-from pathlib import Path
-from main import main
+Everything is configured in a small **analysis YAML** file that points to the structural JSON data. The scripts take it as their only argument and can be run from any folder (paths in the YAML are relative to the YAML file).
 
-# Run analysis with default inputs
-main()
+### Single frame
+```bash
+python main.py examples/single_frame/analysis.yaml
 ```
+Writes a results JSON `{"name", "capacity": {"name", "mass", "curve"}, "mass"}` (`capacity.curve` holds `[displacement [m], base shear [kN]]` points, `capacity.mass` is the effective mass [t], `mass` the total floor mass [t]), optionally `frame.csv` with the subassembly capacities, and prints a short summary.
+
+### Multi-frame building
+```bash
+python main_multiframe.py examples/multiframe/analysis.yaml
+python main_multiframe.py Inputs/analyses/2.yaml        # writes outputs/2.json
+```
+Writes `{"tag", "main_capacity", "cross_capacity", "masses"}` (`cross_capacity` is `null` without cross frames) and, with `output.subassemblies`, one CSV per frame. `Inputs/analyses/<tag>.yaml` files for existing building JSONs are generated with `python tools/make_analysis_yaml.py Inputs/*.json`.
+
+Both scripts also expose `run(analysis_path) -> dict` for programmatic use. A wrong file, a wrong `kind` for the script or an unknown key in the YAML stops with a clear message.
 
 ### Custom Analysis
 ```python
-from src.frame import RegularFrameBuilder
+from src.frame import build_regular_frame
 from src.capacity import mixed_sidesway
 from src.hazard import NTC2018SeismicHazard
 
 # Build frame model
-frame_builder = RegularFrameBuilder(frame_data, sections, BasicElement)
-frame_builder.build_frame()
-frame = frame_builder.get_frame()
+frame = build_regular_frame(frame_geometry, sections, FrameElementFactory(shear_interaction_moment_rotation))
 
 # Compute capacity
 capacity = mixed_sidesway(subassembly_factory, frame)
@@ -129,87 +136,66 @@ hazard = NTC2018SeismicHazard(...)
 performance = compute_ISV(capacity, hazard)
 ```
 
-### Batch Processing
-```bash
-# Process multiple buildings
-python main_multiframe.py
-
-# Or use shell script
-./run_batch.sh
-```
-
-## Configuration
-
-The framework uses YAML configuration (`src/conf/config.yaml`) for:
+## Configuration: the analysis file
 
 ```yaml
-nodes:
-  tension_kj_values:        # Joint tension factors
-  compression_kj_value: 0.6
-  external_node_rotation:   # Rotation limits
-  internal_node_rotation:
-  cracking_rotation: 0.0002
-
-element_settings:
-  moment_curvature: 'stress_block'    # Analysis method
-  shear_formulation: 'NZSEE2017'      # Shear capacity model
-  domain_mn: 'four_points'            # MN domain points
-
-subassembly_settings:
-  sub_hierarchy: 'avg'      # Capacity combination method
-  sub_stiffness: 'avg'      # Stiffness calculation
+kind: multiframe                # multiframe (main_multiframe.py) | single_frame (main.py)   [required]
+input: building.json            # structural JSON, relative to this file                      [required]
+output:
+  results: ../../outputs/2.json # results JSON                                                [required]
+  subassemblies: null           # folder for one CSV per frame (optional)
+analysis:                       # whole block optional; every key optional, defaults below
+  mechanism: mixed_sidesway     # mixed_sidesway | no_shear_sidesway | column_sidesway | beam_sidesway
+  direction: positive           # positive | negative
+  sections: {moment_curvature: stress_block, mn_domain: four_points, shear: NZSEE2017}
+  subassembly: {hierarchy: avg, stiffness: avg}   # hierarchy: tot | avg | low; stiffness: avg | low
+  joints:
+    tension_kj: {internal: 0.8, external: 0.42, top_internal: 0.42, top_external: 0.42}
+    compression_kj: 0.6
+    rotations:                  # [rad]
+      internal: {yielding: 0.0075, ultimate: 0.015}
+      external: {yielding: 0.005, ultimate: 0.01}
+    cracking_rotation: 0.0002
 ```
+Unknown keys are errors. [examples/multiframe/analysis.yaml](examples/multiframe/analysis.yaml) documents every option, and describes the keys of the building JSON.
 
 ## Input Format
 
-### Frame Geometry (`Frame.json`)
-```json
-{
-  "L": [0.0, 6.0, 12.0],           # Column positions [m]
-  "H": [3.5, 7.0, 10.5],          # Floor heights [m]  
-  "m": [180000, 180000, 90000],    # Floor masses [kg]
-  "loads": [...],                   # Nodal loads [N]
-  "columns": [[...], [...]],        # Column section IDs
-  "beams": [[...], [...]]          # Beam section IDs
-}
+Structural data are JSON files. Units: lengths [m], areas [m²], stresses [kPa] (`fc: 25000` is 25 MPa), masses [t], loads [kN]. Materials accept `name` or the legacy `id`.
+
+### Building (`kind: multiframe`), e.g. `Inputs/2.json`, `examples/multiframe/building.json`
+```text
+tag        integer identifier of the building
+materials  {"concrete": {name, fc, E, epsilon_0, epsilon_u}, "steel": {name, fy, fu, E, epsilon_u}}
+sections   {"columns": [section, ...], "beams": [section, ...]}   shared by every frame
+frames     {"main_frames": [[frame, count], ...], "cross_frames": [[frame, count], ...]}
+masses     mass of each floor of the building [t]
 ```
 
-### Materials (`Materials.json`)
-```json
-{
-  "steel": {
-    "id": "B450C",
-    "fy": 450e6,
-    "fu": 540e6,
-    "E": 200e9,
-    "epsilon_u": 0.075
-  },
-  "concrete": {
-    "id": "C25/30",
-    "fc": 25e6,
-    "E": 31000e6,
-    "epsilon_0": 0.002,
-    "epsilon_u": 0.0035
-  }
-}
+### Single frame (`kind: single_frame`), e.g. `examples/single_frame/frame.json`
+```text
+name       optional label
+materials  as above
+sections   as above
+L, H, m, loads, columns, beams   the frame, as below
 ```
 
-### Sections (`Sections.json`)
-```json
-{
-  "beams": [{
-    "id": 1,
-    "b": 0.30,
-    "h": 0.50,
-    "As": 0.001256,
-    "As1": 0.000628,
-    "cover": 0.04,
-    "s": 0.15,
-    "Ast": 0.000157
-  }],
-  "columns": [...]
-}
+### Frame
+```text
+L        x of each vertical [m], starting at 0
+H        z of each floor [m], ground floor excluded (cumulative)
+m        mass of each floor of the frame [t]
+loads    vertical load [kN] on every node from the ground floor up, left to right: (floors + 1) * verticals values
+columns  section tags per storey (one row per storey, one tag per vertical); a tag is the position in `sections.columns`
+beams    section tags per floor (one row per floor, one tag per bay); a tag is the position in `sections.beams`
 ```
+
+### Section
+```json
+{"name": "Beam 0", "h": 0.50, "b": 0.30, "As": 0.000603, "As1": 0.000402,
+ "cover": 0.03, "eq_bar_diameter": 0.016, "Ast": 0.0000565, "s": 0.20}
+```
+`h`, `b` depth and width; `As`, `As1` bottom and top longitudinal reinforcement; `eq_bar_diameter` equivalent bar diameter; `Ast` stirrup leg area; `s` stirrup spacing.
 
 ## Methodological Background
 
@@ -283,17 +269,17 @@ If you use this software in your research, please cite:
 ### Materials and Sections
 
 #### Material Models
-- **Concrete** (`src/concrete/`):
+- **Concrete** (`src/materials/concrete.py`):
   - Stress-strain relationships with compressive strength `fc`
   - Elastic modulus `E` and ultimate strain `epsilon_u`
   - Support for different concrete grades (C25/30, etc.)
 
-- **Steel** (`src/steel/`):
+- **Steel** (`src/materials/steel.py`):
   - Yield strength `fy` and ultimate strength `fu`
   - Elastic modulus and ultimate elongation
   - B450C standard reinforcement properties
 
-#### Section Analysis (`src/sections/basic_section.py`)
+#### Section Analysis (`src/sections/rc_section.py`)
 - **Moment-Curvature**: Analytical stress-block method
   - Yielding point computation with axial interaction
   - Ultimate capacity considering concrete crushing
@@ -310,7 +296,7 @@ If you use this software in your research, please cite:
 
 ### Frame Modeling (`src/frame/`)
 
-#### Regular Frame Builder
+#### Regular Frame Builder (`build_regular_frame`)
 - **Topology**: Graph-based representation of 2D frames
 - **Geometry**: Span lengths, story heights, column positioning
 - **Mass Distribution**: Floor masses for dynamic analysis

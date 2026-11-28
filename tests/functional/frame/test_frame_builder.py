@@ -1,14 +1,32 @@
+"""
+Tests of the frame builder: elements and lengths on uniform, mixed-beam and sample frames.
+
+Added before the refactor as a regression net (commit 23d2015); changes since:
+- Adapted to `FrameGeometry`, `FrameSections` and `FrameElementFactory`; the tests of the removed
+  element collections became checks that the factory is used and that equal members compare equal.
+"""
 import unittest
 
-from model.enums import SectionType
-from src.collections import ElementCollection, SectionCollection
-from src.elements.basic_element import BasicElement
-from src.frame import RegularFrameBuilder
+from src.elements.frame_element import FrameElementFactory
+from src.enums import SectionType
+from src.frame import build_regular_frame
+from src.frame.sections import FrameSections
+from src.io.mappers import to_frame_geometry
 from tests.support import fixtures as fx
 
 
 def lengths(elements) -> list[float]:
-    return sorted(e.get_element_lenght() for e in elements)
+    return sorted(e.length for e in elements)
+
+
+def distinct_elements(frame) -> tuple[list, list]:
+    """(columns, beams) of the frame, equal elements counted once."""
+    columns, beams = {}, {}
+    for node in frame.get_nodes():
+        for i_node, j_node, element in frame.get_node_elements(node):
+            target = columns if abs(i_node - j_node) == frame.verticals else beams
+            target.setdefault(element, element)
+    return list(columns), list(beams)
 
 
 class BuilderOnUniformFrameTests(unittest.TestCase):
@@ -16,17 +34,17 @@ class BuilderOnUniformFrameTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.frame, _, cls.builder = fx.build_small_model()
+        cls.frame, _ = fx.build_small_model()
 
     def test_shear_lengths_follow_clear_dimensions(self):
-        elements = self.builder.get_elements()
-        self.assertEqual(lengths(elements.get_columns()), [2.5])
-        self.assertEqual(lengths(elements.get_beams()), [3.6])
+        columns, beams = distinct_elements(self.frame)
+        self.assertEqual(lengths(columns), [2.5])
+        self.assertEqual(lengths(beams), [3.6])
 
-    def test_identical_members_share_one_element_instance(self):
-        elements = self.builder.get_elements()
-        self.assertEqual(len(elements.get_columns()), 1)
-        self.assertEqual(len(elements.get_beams()), 1)
+    def test_identical_members_are_equal_elements(self):
+        columns, beams = distinct_elements(self.frame)
+        self.assertEqual(len(columns), 1)
+        self.assertEqual(len(beams), 1)
 
     def test_every_column_has_two_arches_per_floor_boundary(self):
         # node 3 (floor 1, vertical 0): column below (0), column above (6), beam to the right (4)
@@ -50,30 +68,26 @@ class BuilderOnUniformFrameTests(unittest.TestCase):
                 self.assertEqual(len(back), 1)
                 self.assertIs(back[0][2], element)
 
-    def test_get_frame_returns_the_same_object(self):
-        self.assertIs(self.builder.get_frame(), self.frame)
-
 
 class BuilderOnMixedBeamHeightsTests(unittest.TestCase):
     """Beam tags [0, 1] with heights 0.5 and 0.4 -> column clear lengths depend on the adjacent beams."""
 
     @classmethod
     def setUpClass(cls):
-        sections = SectionCollection()
-        sections.add_beam(fx.make_section(SectionType.Beam, name='B0', h=0.5))
-        sections.add_beam(fx.make_section(SectionType.Beam, name='B1', h=0.4))
-        sections.add_column(fx.make_section(SectionType.Column, name='C0'))
-        cls.builder = RegularFrameBuilder(
-            frame_data=fx.small_frame_input(beams=[[0, 1], [0, 1]]),
-            sections=sections,
-            element_object=BasicElement
+        sections = FrameSections(
+            columns=(fx.make_section(SectionType.Column, name='C0'),),
+            beams=(fx.make_section(SectionType.Beam, name='B0', h=0.5),
+                   fx.make_section(SectionType.Beam, name='B1', h=0.4))
         )
-        cls.builder.build_frame()
-        cls.frame = cls.builder.get_frame()
+        cls.frame = build_regular_frame(
+            geometry=to_frame_geometry(fx.small_frame_input(beams=[[0, 1], [0, 1]])),
+            sections=sections,
+            element_factory=FrameElementFactory(fx.SETTINGS.moment_rotation)
+        )
 
     def _column_length(self, lower_node: int) -> float:
         above = [a for a in self.frame.get_node_elements(lower_node) if a[1] == lower_node + 3]
-        return above[0][2].get_element_lenght()
+        return above[0][2].length
 
     def test_first_vertical_uses_its_own_beam(self):
         self.assertEqual(self._column_length(0), 2.5)   # 3 - 0.5
@@ -85,34 +99,41 @@ class BuilderOnMixedBeamHeightsTests(unittest.TestCase):
         self.assertEqual(self._column_length(2), 2.6)   # 3 - 0.4
 
     def test_distinct_column_lengths_create_distinct_elements(self):
-        self.assertEqual(lengths(self.builder.get_elements().get_columns()), [2.5, 2.6])
+        self.assertEqual(lengths(distinct_elements(self.frame)[0]), [2.5, 2.6])
 
     def test_beams_with_different_sections_are_distinct_elements(self):
-        self.assertEqual(len(self.builder.get_elements().get_beams()), 2)
+        self.assertEqual(len(distinct_elements(self.frame)[1]), 2)
 
 
 class BuilderOptionsTests(unittest.TestCase):
 
-    def test_injected_element_collection_is_used(self):
-        collection = ElementCollection()
-        sections = SectionCollection()
-        sections.add_beam(fx.make_section(SectionType.Beam))
-        sections.add_column(fx.make_section(SectionType.Column))
-        builder = RegularFrameBuilder(fx.small_frame_input(), sections, BasicElement, element_collection=collection)
-        builder.build_frame()
-        self.assertIs(builder.get_elements(), collection)
-        self.assertEqual(len(collection.get_columns()), 1)
+    def setUp(self):
+        self.factory = FrameElementFactory(fx.SETTINGS.moment_rotation)
+        self.column = fx.make_section(SectionType.Column, name='C')
 
-    def test_default_collection_is_created_per_builder(self):
-        sections = SectionCollection()
-        sections.add_beam(fx.make_section(SectionType.Beam))
-        sections.add_column(fx.make_section(SectionType.Column))
-        first = RegularFrameBuilder(fx.small_frame_input(), sections, BasicElement)
-        second = RegularFrameBuilder(fx.small_frame_input(), sections, BasicElement)
-        self.assertIsNot(first.get_elements(), second.get_elements())
+    def test_elements_come_from_the_injected_factory(self):
+        calls = []
+
+        def recording_factory(section, L):
+            calls.append((section, L))
+            return self.factory(section, L)
+
+        sections = FrameSections(columns=(self.column,), beams=(fx.make_section(SectionType.Beam),))
+        build_regular_frame(to_frame_geometry(fx.small_frame_input()), sections, recording_factory)
+        self.assertEqual(len(calls), 6 + 4)     # 2 floors x (3 columns + 2 beams)
+
+    def test_lengths_are_compared_after_rounding_to_two_decimals(self):
+        self.assertEqual(self.factory(self.column, 2.5), self.factory(self.column, 2.501))
+        self.assertNotEqual(self.factory(self.column, 2.5), self.factory(self.column, 2.6))
+
+    def test_sections_with_equal_data_give_equal_elements(self):
+        twin = fx.make_section(SectionType.Column, name='C')
+        other = fx.make_section(SectionType.Column, name='C', h=0.45)
+        self.assertEqual(self.factory(self.column, 2.5), self.factory(twin, 2.5))
+        self.assertNotEqual(self.factory(self.column, 2.5), self.factory(other, 2.5))
 
     def test_frame_has_one_node_per_load_entry(self):
-        frame, _, _ = fx.build_small_model()
+        frame, _ = fx.build_small_model()
         self.assertEqual(frame.get_node_count(), len(fx.SMALL_FRAME['loads']))
 
 
@@ -123,7 +144,7 @@ class BuilderOnSampleInputsTests(unittest.TestCase):
             validated = fx.validated_sample(tag)
             for key, frame_input, _ in fx.iter_sample_frames(validated):
                 with self.subTest(tag=tag, frame=key):
-                    frame, _, _ = fx.build_model(validated, frame_input)
+                    frame, _ = fx.build_model(validated, frame_input)
                     self.assertEqual(frame.get_node_count(), frame.verticals * (frame.floors + 1))
 
 

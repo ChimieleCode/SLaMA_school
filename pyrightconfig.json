@@ -1,0 +1,7 @@
+{
+  "include": ["src", "main.py", "main_multiframe.py", "tools"],
+  "pythonVersion": "3.12",
+  "venvPath": ".",
+  "venv": ".venv",
+  "reportDeprecated": "warning"
+}

@@ -4,7 +4,7 @@ The pipeline evaluates the same section, element and subassembly quantities many
 
 ## Rule
 
-> Strategies are pure and cache-unaware. Caching sits once per quantity at the section/element facade, in module-level `functools.cache` helpers keyed only on hashable value objects.
+> Strategies are pure and cache-unaware. Caching sits once per quantity at the section/element facade, in module-level `functools.cache` helpers keyed only on hashable value objects. A stateless strategy is a module-level function, hashable by identity; a strategy with parameters is a frozen dataclass, hashable by value.
 
 ```python
 @cache
@@ -32,11 +32,11 @@ class RCSection:
 | Hierarchy / stiffness | strategy, subassembly (value), direction, shear flag |
 
 ## Requirements
-- Strategies, data, materials, sections, elements and subassemblies are `@dataclass(frozen=True)`, so equality and hashing are by value.
+- Strategy dataclasses, data, materials, sections, elements and subassemblies are `@dataclass(frozen=True)`, so equality and hashing are by value.
 - Results are frozen because cached instances are shared.
 - Keep the exact rounding of `axial` and `L`; golden results depend on it.
 - No `@cache` on instance methods or properties: it is identity-keyed and keeps `self` alive. Use module-level caches or `functools.cached_property`.
-- `ElementCollection` interns elements by value, so equal elements are the same object and hit the same cache entries.
+- Elements are frozen value objects created by the `ElementFactory`; equal elements hash equal and hit the same cache entries (no element collection).
 
 ## Overhead control
 - A frozen dataclass rebuilds a field tuple to hash on every call. A section key hashes data, two materials and four strategies.

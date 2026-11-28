@@ -1,3 +1,9 @@
+"""
+Tests of the frame graph: nodes, arches and the elements seen from each node.
+
+Added before the refactor as a regression net (commit 23d2015); changes since:
+- An arch is now stored once and seen from both nodes, and must point to a higher node (`ValueError`).
+"""
 import unittest
 
 from src.frame.graph import Graph, NodeNotFoundError
@@ -21,11 +27,17 @@ class GraphTests(unittest.TestCase):
     def test_node_without_arches_has_no_elements(self):
         self.assertEqual(self.graph.get_node_elements(2), [])
 
-    def test_add_arch_is_oriented(self):
+    def test_arch_is_stored_once_and_seen_from_both_nodes(self):
         element = object()
         self.graph.add_arch(i_node=1, j_node=2, weight=element)
         self.assertEqual(self.graph.get_node_elements(1), [(1, 2, element)])
-        self.assertEqual(self.graph.get_node_elements(2), [])
+        self.assertEqual(self.graph.get_node_elements(2), [(2, 1, element)])
+
+    def test_arch_must_point_to_a_higher_node(self):
+        with self.assertRaises(ValueError):
+            self.graph.add_arch(2, 1, object())
+        with self.assertRaises(ValueError):
+            self.graph.add_arch(1, 1, object())
 
     def test_node_with_several_arches_returns_all(self):
         a, b = object(), object()

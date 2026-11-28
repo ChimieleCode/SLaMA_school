@@ -1,8 +1,14 @@
+"""
+Tests of `FrameCapacity`: scaling by a count, summing curves and the dictionary form.
+
+Added before the refactor as a regression net (commit 23d2015); changes since:
+- `FrameCapacity` is imported from `src.capacity.results` (was `model.data_models`); checks unchanged.
+"""
 import unittest
 
 import numpy as np
 
-from model.data_models import FrameCapacity
+from src.capacity.results import FrameCapacity
 
 
 def capacity(name='c', mass=10., disp=(0., 1., 2.), base_shear=(0., 10., 10.)) -> FrameCapacity:

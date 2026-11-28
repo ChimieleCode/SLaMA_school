@@ -1,77 +1,13 @@
-from abc import ABC, abstractmethod
-from dataclasses import dataclass
+"""
+RC section package: interfaces (`protocols`), results, the `RCSection` implementation and its `models`.
 
-from model.enums import Direction, SectionType
-from src.concrete.concrete import Concrete
-from src.steel.steel import Steel
+Re-exports the result value objects `MNDomain`, `MomentCurvature` and `ShearEnvelope`.
 
+Changes from Michele's original implementation (commit 1a29efe):
+- Replaces the `Section` ABC and the result dataclasses that lived here; the ABC became the Protocols in
+  `protocols`, the results moved to `results` (now frozen) and the implementation to `rc_section`.
+- `SectionCollection` (src/collections) was removed; frames receive plain tuples of sections.
+"""
+from src.sections.results import MNDomain, MomentCurvature, ShearEnvelope
 
-@dataclass
-class MomentCurvature:
-    mom_y: float    # yielding moment
-    mom_c: float    # capacity moment
-    phi_y: float    # yielding curvature
-    phi_c: float    # capacity curvature
-
-
-@dataclass
-class ShearEnvelope:
-    cap_undamaged: float    # capacity undamaged
-    cap_residual: float     # capacity residual
-    duc_undamaged: float    # ductility undamaged
-    duc_residual: float     # ductility residual
-
-
-@dataclass
-class MNDomain:
-    moment: list[float]
-    axial: list[float]
-
-
-class Section(ABC):
-    """
-    Abstract class for section
-    """
-    @abstractmethod
-    def moment_curvature(self, direction: Direction, axial: float = 0.) -> MomentCurvature:
-        pass
-
-    @abstractmethod
-    def domain_MN(self, axial: float) -> float:
-        pass
-
-    @abstractmethod
-    def shear_capacity(self, L: float, axial: float = 0.) -> ShearEnvelope:
-        pass
-
-    @abstractmethod
-    def plastic_hinge_length(self, L: float) -> float:
-        pass
-
-    @abstractmethod
-    def get_height(self) -> float:
-        pass
-
-    @abstractmethod
-    def get_effective_width(self) -> float:
-        pass
-
-    @abstractmethod
-    def get_section_data(self) -> object:
-        pass
-
-    @abstractmethod
-    def get_concrete(self) -> Concrete:
-        pass
-
-    @abstractmethod
-    def get_steel(self) -> Steel:
-        pass
-
-    @abstractmethod
-    def get_section_type(self) -> SectionType:
-        pass
-
-    @abstractmethod
-    def get_depth(self) -> float:
-        pass
+__all__ = ['MNDomain', 'MomentCurvature', 'ShearEnvelope']

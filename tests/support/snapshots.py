@@ -1,15 +1,21 @@
-"""Builds the numeric snapshots stored in tests/support/golden/*.json.
+"""
+Builds the numeric snapshots stored in tests/support/golden/*.json.
 
 The same functions feed the generator and the tests, so a test can never drift from the
 data it checks. Golden values are *characterization* data: they freeze what the current
 code computes (verified against outputs/*.json, see tests/functional/pipeline).
+
+Added before the refactor as a regression net (commit 23d2015); changes since: the snapshots call the
+new APIs (`End`, `moment_capacity`, injected strategies); the 'low' hierarchy golden rows were
+regenerated after the `single_hierarchy` fix, all other golden data is unchanged.
 """
 import warnings
 
-from model.enums import Direction, SectionType
-from model.validation.hazard_input import NTC2018HazardInput
 from src.capacity import beam_sidesway, column_sidesway, mixed_sidesway
+from src.elements.protocols import End
+from src.enums import Direction, SectionType
 from src.hazard import NTC2018SeismicHazard
+from src.io.schemas.hazard_input import NTC2018HazardInput
 from src.performance import compute_ISD, compute_ISV, compute_PAM
 from src.performance.capacity_demand import get_damping
 from tests.support import fixtures as fx
@@ -24,10 +30,10 @@ def _f(value) -> float:
     return float(value)
 
 
-def _frames(tag):
+def _frames(tag, hierarchy=None):
     validated = fx.validated_sample(tag)
     for key, frame_input, count in fx.iter_sample_frames(validated):
-        frame, factory, _ = fx.build_model(validated, frame_input)
+        frame, factory = fx.build_model(validated, frame_input, hierarchy=hierarchy)
         yield key, count, frame, factory
 
 
@@ -57,10 +63,9 @@ def section_snapshot() -> dict:
                 mc = section.moment_curvature(direction, axial)
                 entry['mc'][f'{direction.value}|{axial}'] = [_f(mc.mom_y), _f(mc.mom_c), _f(mc.phi_y), _f(mc.phi_c)]
             for axial in MN_AXIALS:
-                entry['mn_interp'][f'{direction.value}|{axial}'] = _f(section.domain_MN(axial, direction))
-        from src.sections.basic_section import four_points_MN_domain
+                entry['mn_interp'][f'{direction.value}|{axial}'] = _f(section.moment_capacity(axial, direction))
         for direction in DIRECTIONS:
-            domain = four_points_MN_domain(section.get_section_data(), fx.CONCRETE, fx.STEEL, direction)
+            domain = section.mn_domain(direction)
             entry['mn'][str(direction.value)] = {
                 'moment': [_f(v) for v in domain.moment], 'axial': [_f(v) for v in domain.axial]
             }
@@ -77,7 +82,7 @@ def section_snapshot() -> dict:
 
 
 # -------------------------------------------------------------------------------------------------
-# Elements: grid chosen so that every branch of BasicElement.moment_rotation is reached
+# Elements: grid chosen so that every branch of shear_interaction_moment_rotation is reached
 # -------------------------------------------------------------------------------------------------
 ELEMENT_LENGTHS = (0.6, 1.0, 2.0, 4.0)
 ELEMENT_AST = (2e-6, 2e-5, 5.65e-5, 2e-4, 1e-3)
@@ -105,7 +110,7 @@ def element_grid_snapshot() -> dict:
         warnings.simplefilter('ignore')
         for length, ast, spacing, axial, direction, shear in element_grid_keys():
             element = fx.make_element(length, Ast=ast, s=spacing)
-            mr = element.moment_rotation(direction, shear, axial)
+            mr = element.moment_rotation(End.I, direction, axial, shear)
             out[element_key(length, ast, spacing, axial, direction, shear)] = [
                 _f(mr.mom_y), _f(mr.mom_c), _f(mr.rot_y), _f(mr.rot_c), int(mr.failure.value)
             ]
@@ -123,7 +128,7 @@ def frame_snapshot(tags=ALL_TAGS) -> dict:
             for node in range(frame.get_node_count()):
                 nodes.append([
                     _f(frame.get_axial(node)),
-                    _f(frame.get_delta_axial(node)) if node >= frame.verticals else 0.,
+                    _f(fx.SETTINGS.delta_axial(frame, node)) if node >= frame.verticals else 0.,
                 ])
             out[f'{tag}|{key}'] = {
                 'count': count,
@@ -146,27 +151,26 @@ def subassembly_snapshot(hierarchy_algs=('avg', 'tot', 'low'), tags=SUBSET_TAGS)
     out = {}
     for alg in hierarchy_algs:
         out[alg] = {}
-        with fx.override_subassembly_cfg(sub_hierarchy=alg):
-            for tag in tags:
-                for key, _, frame, factory in _frames(tag):
-                    rows = []
-                    for node in range(frame.verticals, frame.get_node_count()):
-                        sub = factory.get_subassembly(node)
-                        hierarchy = sub.get_hierarchy()
-                        rows.append([
-                            sub.node_type.value,
-                            _f(sub.kj),
-                            _f(sub.beam_length),
-                            _f(sub.column_length),
-                            _f(sub.domain_MN(sub.axial)),
-                            _f(hierarchy.beam_eq),
-                            _f(hierarchy.rot_y),
-                            _f(hierarchy.rot_c),
-                            hierarchy.weakest.value,
-                        ])
-                        if alg == 'avg':
-                            rows[-1].append(_f(sub.get_stiffness()))
-                    out[alg][f'{tag}|{key}'] = rows
+        for tag in tags:
+            for key, _, frame, factory in _frames(tag, hierarchy=fx.HIERARCHIES[alg]):
+                rows = []
+                for node in range(frame.verticals, frame.get_node_count()):
+                    sub = factory.get_subassembly(node)
+                    hierarchy = sub.get_hierarchy()
+                    rows.append([
+                        sub.node_type.value,
+                        _f(sub.joint.tension_kj(sub.node_type)),
+                        _f(sub.beam_length),
+                        _f(sub.column_length),
+                        _f(sub.joint_moment_capacity(sub.axial)),
+                        _f(hierarchy.beam_eq),
+                        _f(hierarchy.rot_y),
+                        _f(hierarchy.rot_c),
+                        hierarchy.weakest.value,
+                    ])
+                    if alg == 'avg':
+                        rows[-1].append(_f(sub.get_stiffness()))
+                out[alg][f'{tag}|{key}'] = rows
     return out
 
 
@@ -261,7 +265,7 @@ PERFORMANCE_HAZARDS = {'SLD': 'A-0.05', 'SLV': 'B-0.2'}
 
 
 def performance_snapshot() -> dict:
-    from model.data_models import FrameCapacity
+    from src.capacity.results import FrameCapacity
     out = {'damping': {str(d): _f(get_damping(d)) for d in DUCTILITIES}, 'synthetic': {}}
     sld = make_hazard(HAZARD_CASES['A-T1-0.05'])
     slv = make_hazard(HAZARD_CASES['B-T1-0.2'])

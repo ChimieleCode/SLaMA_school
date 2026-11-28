@@ -1,3 +1,11 @@
+"""
+Tests of the pydantic validation of frames, sections, materials, hazard and buildings.
+
+Added before the refactor as a regression net (commit 23d2015); changes since:
+- The legacy `id` key is now accepted as `name` (fix in the first refactor session, commit c9a732e).
+- Models are imported from `src.io.schemas`; new tests of `SingleFrameInput` and of a building
+  without cross frames.
+"""
 import contextlib
 import io
 import unittest
@@ -5,12 +13,12 @@ from typing import ClassVar
 
 from pydantic import ValidationError
 
-from model.enums import ImportanceClass, LifeTime, SoilCategory, TopographicCategory
-from model.validation.frame_input import Regular2DFrameInput
-from model.validation.hazard_input import NTC2018HazardInput
-from model.validation.input_validation import MultiFrameInput
-from model.validation.material_validation import SimpleMaterialInput
-from model.validation.section_model import (
+from src.enums import ImportanceClass, LifeTime, SoilCategory, TopographicCategory
+from src.io.schemas.frame_input import Regular2DFrameInput, SingleFrameInput
+from src.io.schemas.hazard_input import NTC2018HazardInput
+from src.io.schemas.input_validation import MultiFrameInput
+from src.io.schemas.material_validation import SimpleMaterialInput
+from src.io.schemas.section_model import (
     BasicSectionCollectionInput,
     BasicSectionInput,
 )
@@ -193,10 +201,39 @@ class MultiFrameInputTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             self.validated.tag = 3
 
+    def test_cross_frames_may_be_empty(self):
+        data = {**self.data, 'frames': {**self.data['frames'], 'cross_frames': []}}
+        self.assertEqual(MultiFrameInput(**data).frames.cross_frames, [])
+
     def test_every_shipped_input_validates(self):
         for tag in fx.sample_tags():
             with self.subTest(tag=tag):
                 self.assertEqual(MultiFrameInput(**fx.load_sample_input(tag)).tag, int(tag))
+
+
+class SingleFrameInputTests(unittest.TestCase):
+
+    def data(self, **overrides) -> dict:
+        sample = fx.load_sample_input('2')
+        frame = sample['frames']['main_frames'][0][0]
+        return {'materials': sample['materials'], 'sections': sample['sections'], **frame, **overrides}
+
+    def test_valid_frame_with_default_name(self):
+        validated = SingleFrameInput(**self.data())
+        self.assertEqual(validated.name, 'frame')
+        self.assertTrue(validated.sections.columns)
+
+    def test_unknown_keys_are_rejected_with_their_name(self):
+        with self.assertRaisesRegex(ValidationError, 'beamz'):
+            SingleFrameInput(**self.data(beamz=[]))
+
+    def test_materials_and_sections_are_required(self):
+        for key in ('materials', 'sections'):
+            with self.subTest(key=key):
+                data = self.data()
+                del data[key]
+                with self.assertRaises(ValidationError):
+                    SingleFrameInput(**data)
 
 
 if __name__ == '__main__':

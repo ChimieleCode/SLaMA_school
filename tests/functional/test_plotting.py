@@ -1,3 +1,9 @@
+"""
+Tests that the plots run on `FrameCapacity` curves and on attribute-style capacities, and are saved.
+
+Added before the refactor as a regression net (commit 23d2015); changes since:
+- Unchanged; the compatibility shim for the missing `src.capacity.capacity` module is no longer needed.
+"""
 import tempfile
 import unittest
 from pathlib import Path

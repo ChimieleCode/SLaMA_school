@@ -1,301 +1,202 @@
-from model.enums import Direction
-from src.frame.regular_frame import RegularFrame
-from src.subassembly import SubassemblyFactory
-from model.data_models import FrameCapacity
+"""
+Legacy mixed sidesway variants that reduce the base shear at yielding (pending deprecation).
 
-import numpy as np
+Contains the two-point mechanisms `mixed_sidesway_low_yielding` and `mixed_sidesway_sub_stiff`
+(displacement [m], base shear [kN]); both are tagged `PendingDeprecationWarning` with PEP 702
+`deprecated`, so editors strike them through. Use `mixed_sidesway` (src/capacity/mixed_sway.py), the
+mechanism selectable by the analysis file, instead.
 
-# Usefull constants
-G = 9.81
+Changes from Michele's original implementation (commit 1a29efe):
+- Tagged as pending deprecation (`typing_extensions.deprecated` on both mechanisms): they are not
+  registered in `MECHANISMS` and no current code calls them.
+- `SubCapacity`, `base_column_capacity`, `node_capacities` and `overturning_moment` moved to
+  `src/capacity/common.py`, shared by every current mechanism, and the mechanisms here use them. They
+  replaced four copies of the same loops and the dict-based node capacities.
+- Reads the results through their fields (`mom_c`, `rot_y`, `rot_c`, `beam_eq`, `rot_y`, `rot_c`,
+  `weakest`) instead of dict keys such as `['beam_equivalent']`, which failed on the dataclasses
+  returned by the elements and subassemblies; the mechanisms work again.
+- The yielding loop skipped node `verticals` (`<=` instead of `<`); removed. No numeric effect,
+  the lever arm at vertical 0 is zero.
+- Typed against the `SubassemblyProvider` and `FrameModel` protocols, plus `StiffSubassemblyView`
+  for the mechanisms that read the node stiffness.
+"""
+from typing import Protocol
 
+from typing_extensions import deprecated
+
+from src.capacity.common import (
+    SubCapacity,
+    base_column_capacity,
+    node_capacities,
+    overturning_moment,
+)
+from src.capacity.results import FrameCapacity
+from src.enums import Direction
+from src.frame.protocols import FrameModel
+from src.subassembly.protocols import SubassemblyProvider, SubassemblyView
+
+
+class StiffSubassemblyView(SubassemblyView, Protocol):
+    """Subassembly read by the mechanisms that also use its equivalent stiffness"""
+
+    def get_stiffness(self, direction: Direction = ...) -> float: ...
+
+
+class StiffSubassemblyProvider(Protocol):
+    """Provides the subassembly of a node, including its equivalent stiffness"""
+
+    def get_subassembly(self, node: int) -> StiffSubassemblyView: ...
+
+
+@deprecated(
+    'Pending deprecation: legacy two-point mixed sidesway that scales the node moments at the lowest '
+    'yielding rotation; use `mixed_sidesway` (src.capacity.mixed_sway) instead.',
+    category=PendingDeprecationWarning
+)
 def mixed_sidesway_low_yielding(
-    sub_factory: SubassemblyFactory, 
-    frame: RegularFrame, 
-    direction: Direction=Direction.Positive) -> dict:
+    sub_factory: SubassemblyProvider,
+    frame: FrameModel,
+    direction: Direction = Direction.Positive) -> FrameCapacity:
     """
-    Computes the mixed sidesway of a frame considering a lower yielding 
+    Computes the mixed sidesway of a frame considering a lower yielding
+
+    Pending deprecation: legacy variant, use `mixed_sidesway`.
+
+    At the lowest yielding rotation of the nodes, the moment of every other node is scaled
+    in proportion to its own yielding rotation, giving a two-point curve (yielding, ultimate).
 
     Args:
-        sub_factory (SubassemblyFactory): object that handles the subassembly creation 
-        frame (RegularFrame): Frame data
+        sub_factory (SubassemblyProvider): object that handles the subassembly creation
+        frame (FrameModel): Frame data
         direction (Direction, optional): Direction of push. Defaults to Direction.Positive.
 
     Returns:
-        dict: capacity curve of the building
+        FrameCapacity: capacity curve of the building: displacement [m] and base shear [kN]
+        at yielding and at ultimate, with the effective mass [t]
     """
-    sub_capacities = [0] * frame.get_node_count()
-    for vertical in range(frame.verticals):
-        subassembly_id = frame.get_node_id(
-                floor=0,
-                vertical=vertical
-            )
-        subassembly = sub_factory.get_subassembly(
-            subassembly_id
-        )
-        
-        sub_capacities[subassembly_id] = {
-            'moment' : subassembly.above_column.moment_rotation(
-                direction=direction,
-                axial=subassembly.axial
-            )['moment'][-1],
-            'yielding' : subassembly.above_column.moment_rotation(
-                direction=direction,
-                axial=subassembly.axial
-            )['rotation'][0],
-            'ultimate' : subassembly.above_column.moment_rotation(
-                direction=direction,
-                axial=subassembly.axial
-            )['rotation'][-1] 
-        }
-    
-    # Subassemblies
-    for sub_id in range(frame.verticals, frame.get_node_count()):
-        subassembly = sub_factory.get_subassembly(
-            sub_id
-        )
+    sub_capacities = node_capacities(sub_factory, frame, direction)
 
-        sub_capacities[sub_id] = {
-            'moment' : subassembly.get_hierarchy(direction=direction)['beam_equivalent'],
-            'yielding' : subassembly.get_hierarchy(direction=direction)['rotation_yielding'],
-            'ultimate' : subassembly.get_hierarchy(direction=direction)['rotation_ultimate'] 
-        }
-    
     # finds the rotations
-    yielding_frame_rotation = min([sub_data['yielding'] for sub_data in sub_capacities])
+    yielding_frame_rotation = min(sub_data.yielding for sub_data in sub_capacities)
 
-    # scale the capacity of each 
+    # scale the capacity of each
     for sub_data in sub_capacities:
-        sub_data['updated_moment'] = yielding_frame_rotation / sub_data['yielding'] * sub_data['moment']
-        
-    # Ultimate
-    delta_axials = np.zeros(frame.get_node_count())
+        sub_data.updated_moment = yielding_frame_rotation / sub_data.yielding * sub_data.moment
 
-    for sub_id, capacity in enumerate(sub_capacities):
+    overturning_moment_ultimate = overturning_moment(
+        sub_factory, frame, direction,
+        [sub_data.moment for sub_data in sub_capacities]
+    )
+    overturning_moment_yielding = overturning_moment(
+        sub_factory, frame, direction,
+        [sub_data.updated_moment for sub_data in sub_capacities]
+    )
 
-        if sub_id < frame.verticals:
-            continue
-        
-        subassembly = sub_factory.get_subassembly(sub_id)
-        if subassembly.left_beam is not None:
-            delta_axials[sub_id] += (
-                direction * (sub_capacities[sub_id - 1]['moment'] + capacity['moment'])
-                / subassembly.left_beam.get_element_lenght()
-            )
-
-        if subassembly.right_beam is not None:
-            delta_axials[sub_id] -= (
-                direction * (sub_capacities[sub_id + 1]['moment'] + capacity['moment'])
-                / subassembly.right_beam.get_element_lenght()
-            )
-        
-    
-    base_delta_axials_ultimate = [sum(delta_axials[i::frame.verticals]) for i in range(frame.verticals)]
-
-    overturning_moment_ultimate = direction * sum(
-            delta_axial * length 
-            for delta_axial, length in zip(base_delta_axials_ultimate, frame.get_lengths())
-        ) + sum(sub_capacities[sub_id]['moment'] for sub_id in range(frame.verticals))
-    
-    # Yielding
-    delta_axials = np.zeros(frame.get_node_count())
-
-    for sub_id, capacity in enumerate(sub_capacities):
-
-        if sub_id <= frame.verticals:
-            continue
-        
-        subassembly = sub_factory.get_subassembly(sub_id)
-        if subassembly.left_beam is not None:
-            delta_axials[sub_id] += (
-                direction * (sub_capacities[sub_id - 1]['updated_moment'] + capacity['updated_moment'])
-                / subassembly.left_beam.get_element_lenght()
-            )
-
-        if subassembly.right_beam is not None:
-            delta_axials[sub_id] -= (
-                direction * (sub_capacities[sub_id + 1]['updated_moment'] + capacity['updated_moment'])
-                / subassembly.right_beam.get_element_lenght()
-            )
-        
-    
-    base_delta_axials_yielding = [sum(delta_axials[i::frame.verticals]) for i in range(frame.verticals)]
-
-    overturning_moment_yielding = direction * sum(
-            delta_axial * length 
-            for delta_axial, length in zip(base_delta_axials_yielding, frame.get_lengths())
-        ) + sum(sub_capacities[sub_id]['updated_moment'] for sub_id in range(frame.verticals))
-    
     # Ultimate rotation
-    ultimate_frame_rotation = min([sub_data['ultimate'] for sub_data in sub_capacities])
-    
-    capacity = {
-        'name' : 'Mixed Sidesway Yielding',
-        'mass' : frame.get_effective_mass(),
-        'base_shear' : [
+    ultimate_frame_rotation = min(sub_data.ultimate for sub_data in sub_capacities)
+
+    return FrameCapacity(
+        name='Mixed Sidesway Yielding',
+        mass=frame.get_effective_mass(),
+        base_shear=[
             overturning_moment_yielding / frame.forces_effective_height,
             overturning_moment_ultimate / frame.forces_effective_height
         ],
-        'disp' : [
+        disp=[
             yielding_frame_rotation * frame.forces_effective_height,
             ultimate_frame_rotation * frame.forces_effective_height
         ]
-    }
-    return FrameCapacity(**capacity)
+    )
 
 
+@deprecated(
+    'Pending deprecation: legacy two-point mixed sidesway that yields with the subassembly stiffness; '
+    'use `mixed_sidesway` (src.capacity.mixed_sway) instead.',
+    category=PendingDeprecationWarning
+)
 def mixed_sidesway_sub_stiff(
-    sub_factory: SubassemblyFactory, 
-    frame: RegularFrame, 
-    direction: Direction=Direction.Positive) -> dict:
+    sub_factory: StiffSubassemblyProvider,
+    frame: FrameModel,
+    direction: Direction = Direction.Positive) -> FrameCapacity:
     """
     Computes the mixed sidesway considering subassembley stiffness
 
+    Pending deprecation: legacy variant, use `mixed_sidesway`.
+
+    The frame yields at the lowest of the base column yielding rotations and the
+    subassembly moment-over-stiffness rotations; subassembly moments at yielding follow
+    their stiffness while base columns scale with their yielding rotation.
+
     Args:
-        sub_factory (SubassemblyFactory): object that handles the subassembly creation 
-        frame (RegularFrame): Frame data
+        sub_factory (StiffSubassemblyProvider): object that handles the subassembly creation
+        frame (FrameModel): Frame data
         direction (Direction, optional): Direction of push. Defaults to Direction.Positive.
 
     Returns:
-        dict: capacity curve of the building
+        FrameCapacity: capacity curve of the building: displacement [m] and base shear [kN]
+        at yielding and at ultimate, with the effective mass [t]
     """
-    sub_capacities = [0] * frame.get_node_count()
     # Columns
-    for vertical in range(frame.verticals):
-        subassembly_id = frame.get_node_id(
-                floor=0,
-                vertical=vertical
-            )
-        subassembly = sub_factory.get_subassembly(
-            subassembly_id
-        )
-        
-        sub_capacities[subassembly_id] = {
-            'moment' : subassembly.above_column.moment_rotation(
-                direction=direction,
-                axial=subassembly.axial
-            )['moment'][-1],
-            'yielding' : subassembly.above_column.moment_rotation(
-                direction=direction,
-                axial=subassembly.axial
-            )['rotation'][0],
-            'ultimate' : subassembly.above_column.moment_rotation(
-                direction=direction,
-                axial=subassembly.axial
-            )['rotation'][-1] 
-        }
-    
+    sub_capacities = [
+        base_column_capacity(sub_factory, frame, vertical, direction)
+        for vertical in range(frame.verticals)
+    ]
+
     # Subassemblies
     for sub_id in range(frame.verticals, frame.get_node_count()):
-        subassembly = sub_factory.get_subassembly(
-            sub_id
-        )
+        subassembly = sub_factory.get_subassembly(sub_id)
+        sub_hierarchy = subassembly.get_hierarchy(direction=direction)
+        sub_capacities.append(SubCapacity(
+            moment=sub_hierarchy.beam_eq,
+            yielding=sub_hierarchy.rot_y,
+            ultimate=sub_hierarchy.rot_c,
+            stiffness=subassembly.get_stiffness(direction=direction),
+        ))
 
-        sub_capacities[sub_id] = {
-            'moment' : subassembly.get_hierarchy(direction=direction)['beam_equivalent'],
-            'yielding' : subassembly.get_hierarchy(direction=direction)['rotation_yielding'],
-            'ultimate' : subassembly.get_hierarchy(direction=direction)['rotation_ultimate'],
-            'stiffness' : subassembly.get_stiffness(direction=direction)
-        }
-    
     # finds the rotations
-    for sub_id, sub_capacity in enumerate(sub_capacities):
-        if sub_id < frame.verticals:
-            continue
-        sub_capacity['new_yielding'] = sub_capacity['moment']/sub_capacity['stiffness']
-    
-    # Yielding of base columns
-    base_yielding = min(sub_capacities[sub_id]['yielding'] for sub_id in range(frame.verticals))
+    for sub_capacity in sub_capacities[frame.verticals:]:
+        sub_capacity.new_yielding = sub_capacity.moment / sub_capacity.stiffness
 
-    # Yielding of subs 
-    top_yield = min(sub_capacities[sub_id]['new_yielding'] for sub_id in range(frame.verticals, frame.get_node_count()))
+    # Yielding of base columns
+    base_yielding = min(sub_capacities[sub_id].yielding for sub_id in range(frame.verticals))
+
+    # Yielding of subs
+    top_yield = min(
+        sub_capacities[sub_id].new_yielding
+        for sub_id in range(frame.verticals, frame.get_node_count())
+    )
 
     new_yielding = min(base_yielding, top_yield)
 
     # Updates Moments
     for sub_id, sub_data in enumerate(sub_capacities):
         if sub_id < frame.verticals:
-            sub_data['updated_moment'] = new_yielding/sub_data['yielding'] * sub_data['moment']
+            sub_data.updated_moment = new_yielding / sub_data.yielding * sub_data.moment
             continue
 
-        sub_data['updated_moment'] = new_yielding * sub_data['stiffness']
+        sub_data.updated_moment = new_yielding * sub_data.stiffness
 
-    # print(
-    #     [sub_data['new_yielding'] 
-    #     if sub_id >= frame.verticals else 0
-    #     for sub_id, sub_data in enumerate(sub_capacities)]
-    #     )
-        
-    # Ultimate
-    delta_axials = np.zeros(frame.get_node_count())
+    overturning_moment_ultimate = overturning_moment(
+        sub_factory, frame, direction,
+        [sub_data.moment for sub_data in sub_capacities]
+    )
+    overturning_moment_yielding = overturning_moment(
+        sub_factory, frame, direction,
+        [sub_data.updated_moment for sub_data in sub_capacities]
+    )
 
-    for sub_id, capacity in enumerate(sub_capacities):
-
-        if sub_id < frame.verticals:
-            continue
-        
-        subassembly = sub_factory.get_subassembly(sub_id)
-        if subassembly.left_beam is not None:
-            delta_axials[sub_id] += (
-                direction * (sub_capacities[sub_id - 1]['moment'] + capacity['moment'])
-                / subassembly.left_beam.get_element_lenght()
-            )
-
-        if subassembly.right_beam is not None:
-            delta_axials[sub_id] -= (
-                direction * (sub_capacities[sub_id + 1]['moment'] + capacity['moment'])
-                / subassembly.right_beam.get_element_lenght()
-            )
-        
-    
-    base_delta_axials_ultimate = [sum(delta_axials[i::frame.verticals]) for i in range(frame.verticals)]
-
-    overturning_moment_ultimate = direction * sum(
-            delta_axial * length 
-            for delta_axial, length in zip(base_delta_axials_ultimate, frame.get_lengths())
-        ) + sum(sub_capacities[sub_id]['moment'] for sub_id in range(frame.verticals))
-    
-    # Yielding
-    delta_axials = np.zeros(frame.get_node_count())
-
-    for sub_id, capacity in enumerate(sub_capacities):
-
-        if sub_id <= frame.verticals:
-            continue
-        
-        subassembly = sub_factory.get_subassembly(sub_id)
-        if subassembly.left_beam is not None:
-            delta_axials[sub_id] += (
-                direction * (sub_capacities[sub_id - 1]['updated_moment'] + capacity['updated_moment'])
-                / subassembly.left_beam.get_element_lenght()
-            )
-
-        if subassembly.right_beam is not None:
-            delta_axials[sub_id] -= (
-                direction * (sub_capacities[sub_id + 1]['updated_moment'] + capacity['updated_moment'])
-                / subassembly.right_beam.get_element_lenght()
-            )
-        
-    
-    base_delta_axials_yielding = [sum(delta_axials[i::frame.verticals]) for i in range(frame.verticals)]
-
-    overturning_moment_yielding = direction * sum(
-            delta_axial * length 
-            for delta_axial, length in zip(base_delta_axials_yielding, frame.get_lengths())
-        ) + sum(sub_capacities[sub_id]['updated_moment'] for sub_id in range(frame.verticals))
-    
     # Ultimate rotation
-    ultimate_frame_rotation = min([sub_data['ultimate'] for sub_data in sub_capacities])
-    
-    capacity = {
-        'name' : 'Mixed Sidesway Yielding',
-        'mass' : frame.get_effective_mass(),
-        'base_shear' : [
+    ultimate_frame_rotation = min(sub_data.ultimate for sub_data in sub_capacities)
+
+    return FrameCapacity(
+        name='Mixed Sidesway Yielding',
+        mass=frame.get_effective_mass(),
+        base_shear=[
             overturning_moment_yielding / frame.forces_effective_height,
             overturning_moment_ultimate / frame.forces_effective_height
         ],
-        'disp' : [
+        disp=[
             new_yielding * frame.forces_effective_height,
             ultimate_frame_rotation * frame.forces_effective_height
         ]
-    }
-    return FrameCapacity(**capacity)
+    )

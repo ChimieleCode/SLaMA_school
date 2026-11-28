@@ -1,106 +1,64 @@
-import numpy as np
+"""
+Mixed sidesway mechanism: base columns and every beam-column subassembly yield together.
 
-from model.data_models import FrameCapacity
-from model.enums import Direction
-from src.frame.regular_frame import RegularFrame
-from src.subassembly import SubassemblyFactory
+`mixed_sidesway` returns a `FrameCapacity` (displacement [m], base shear [kN], effective mass [t]) with
+a 3-point curve. The overturning moment [kNm] adds the base column moments to the delta axials induced
+by the beam shears; the frame rotations [rad] are the lowest yielding and ultimate node rotations.
 
-# Usefull constants
-G = 9.81
+Changes from Michele's original implementation (commit 1a29efe):
+- The node capacities (`SubCapacity` dataclass instead of a list of dicts) and the overturning moment
+  moved to `node_capacities` and `overturning_moment` in `common.py`, shared by every
+  mechanism; the list was built as `[{}] * n`, now each node has its own object.
+- Typed against the `SubassemblyProvider` and `FrameModel` protocols; `FrameCapacity` is imported
+  from `src.capacity.results`; the unused constant `G` and the empty `capacity` dict are gone.
+- `Direction.Negative` no longer fails (it raised at 1a29efe because a root-finding bracket did not
+  follow the push direction); on a symmetric frame both directions give the same curve.
+- Same results for `Direction.Positive`, up to float rounding of the vectorised sum.
+"""
+from src.capacity.common import node_capacities, overturning_moment
+from src.capacity.results import FrameCapacity
+from src.enums import Direction
+from src.frame.protocols import FrameModel
+from src.subassembly.protocols import SubassemblyProvider
+
 
 def mixed_sidesway(
-    sub_factory: SubassemblyFactory,
-    frame: RegularFrame,
+    sub_factory: SubassemblyProvider,
+    frame: FrameModel,
     direction: Direction = Direction.Positive,
     consider_shear_interaction: bool = True) -> FrameCapacity:
     """
     Computes the mixed sidesway of a frame
 
+    The overturning moment adds the column moments at the base to the delta axials induced
+    by the beam shears of every subassembly. The frame rotations are the lowest yielding
+    and ultimate rotations among the nodes.
+
     Args:
-        sub_factory (SubassemblyFactory): object that handles the subassembly creation
-        frame (RegularFrame): Frame data
+        sub_factory (SubassemblyProvider): object that handles the subassembly creation
+        frame (FrameModel): Frame data
         direction (Direction, optional): Direction of push. Defaults to Direction.Positive.
+        consider_shear_interaction (bool, optional): Whether the shear-moment interaction limits
+            the element capacities. Defaults to True.
 
     Returns:
-        Capacity: capacity curve of the building
+        FrameCapacity: capacity curve of the building: displacement [m] at the effective
+        height of the forces and base shear [kN], with the effective mass [t]
     """
-    sub_capacities = [{}] * frame.get_node_count()
-    for vertical in range(frame.verticals):
-        subassembly_id = frame.get_node_id(
-                floor=0,
-                vertical=vertical
-            )
-        subassembly = sub_factory.get_subassembly(
-            subassembly_id
-        )
-        assert subassembly.above_column is not None
+    sub_capacities = node_capacities(sub_factory, frame, direction, consider_shear_interaction)
 
-        # moment rotation
-        sub_result = subassembly.above_column.moment_rotation(
-            direction=direction,
-            axial=subassembly.axial,
-            consider_shear_iteraction=consider_shear_interaction
-        )
-        sub_capacities[subassembly_id] = {
-            'moment' : sub_result.mom_c,
-            'yielding' : sub_result.rot_y,
-            'ultimate' : sub_result.rot_c
-        }
+    total_overturning_moment = overturning_moment(
+        sub_factory, frame, direction,
+        [sub_data.moment for sub_data in sub_capacities]
+    )
 
-    # Subassemblies
-    for sub_id in range(frame.verticals, frame.get_node_count()):
-        subassembly = sub_factory.get_subassembly(
-            sub_id
-        )
+    ultimate_frame_rotation = min(sub_data.ultimate for sub_data in sub_capacities)
+    yielding_frame_rotation = min(sub_data.yielding for sub_data in sub_capacities)
 
-        # Capacity
-        sub_hierarchy = subassembly.get_hierarchy(
-            direction=direction,
-            consider_shear_interaction=consider_shear_interaction
-        )
-        sub_capacities[sub_id] = {
-            'moment' : sub_hierarchy.beam_eq,
-            'yielding' : sub_hierarchy.rot_y,
-            'ultimate' : sub_hierarchy.rot_c
-        }
-
-    delta_axials = np.zeros(frame.get_node_count())
-
-    for sub_id, capacity in enumerate(sub_capacities):
-
-        if sub_id < frame.verticals:
-            continue
-
-        subassembly = sub_factory.get_subassembly(sub_id)
-        if subassembly.left_beam is not None:
-            delta_axials[sub_id] += (
-                direction * (sub_capacities[sub_id - 1]['moment'] + capacity['moment'])
-                / subassembly.left_beam.get_element_lenght()
-            )
-
-        if subassembly.right_beam is not None:
-            delta_axials[sub_id] -= (
-                direction * (sub_capacities[sub_id + 1]['moment'] + capacity['moment'])
-                / subassembly.right_beam.get_element_lenght()
-            )
-
-
-    base_delta_axials = [sum(delta_axials[i::frame.verticals]) for i in range(frame.verticals)]
-    overturning_moment = direction * sum(
-            delta_axial * length
-            for delta_axial, length in zip(base_delta_axials, frame.get_lengths())
-        ) + sum(sub_capacities[sub_id]['moment'] for sub_id in range(frame.verticals))
-
-    ultimate_frame_rotation = min([sub_data['ultimate'] for sub_data in sub_capacities])
-    yielding_frame_rotation = min([sub_data['yielding'] for sub_data in sub_capacities])
-
-    capacity = {
-
-    }
     return FrameCapacity(
         name='Mixed Sidesway',
         mass=frame.get_effective_mass(),
-        base_shear=[0.] + [overturning_moment / frame.forces_effective_height] * 2,
+        base_shear=[0.] + [total_overturning_moment / frame.forces_effective_height] * 2,
         disp=[
             0.,
             yielding_frame_rotation * frame.forces_effective_height,

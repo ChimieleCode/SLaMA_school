@@ -1,11 +1,17 @@
+"""
+Tests of IS-V, IS-D, PAM, damping and risk classes against hand calculations.
+
+Added before the refactor as a regression net (commit 23d2015); changes since:
+- `FrameCapacity` and `RiskClass` imported from `src.capacity.results` and `src.enums`; checks unchanged.
+"""
 import itertools
 import math
 import unittest
 
 import numpy as np
 
-from model.data_models import FrameCapacity
-from model.enums import RiskClass
+from src.capacity.results import FrameCapacity
+from src.enums import RiskClass
 from src.hazard import SeismicHazard
 from src.performance import (
     compute_ISD,

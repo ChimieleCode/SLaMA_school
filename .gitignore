@@ -142,3 +142,6 @@ Inputs/*
 outputs/*
 .idea
 .ruff_cache
+
+# Results of the examples
+examples/*/results/

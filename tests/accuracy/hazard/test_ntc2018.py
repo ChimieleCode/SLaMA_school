@@ -1,11 +1,19 @@
+"""
+Tests of the NTC2018 spectra: corner periods, coefficients, branches of the spectrum, caching.
+
+Added before the refactor as a regression net (commit 23d2015); changes since:
+- The hazard is built from `NTC2018HazardParameters` via `to_hazard_parameters`; a negative period
+  now raises `ValueError` (was `None`), and the vectorised spectra are checked against the scalar ones.
+"""
 import itertools
 import math
 import unittest
 
 import numpy as np
 
-from model.validation.hazard_input import NTC2018HazardInput
 from src.hazard import NTC2018SeismicHazard, SeismicHazard
+from src.io.mappers import to_hazard_parameters
+from src.io.schemas.hazard_input import NTC2018HazardInput
 from tests.support import fixtures as fx
 from tests.support import snapshots
 
@@ -13,9 +21,9 @@ G = 9.81
 
 
 def hazard(soil='B', topo='T1', ag=0.2, F0=2.5, Tc_star=0.3) -> NTC2018SeismicHazard:
-    return NTC2018SeismicHazard(NTC2018HazardInput(
+    return NTC2018SeismicHazard(to_hazard_parameters(NTC2018HazardInput(
         ag=ag, F0=F0, Tc_star=Tc_star, Cu=1., Vn=50, soil_category=soil, topographic_category=topo
-    ))
+    )))
 
 
 class SoilAndTopographyCoefficientTests(unittest.TestCase):
@@ -101,8 +109,22 @@ class SpectralAccelerationTests(unittest.TestCase):
         values = [self.h.get_spectral_acceleration(float(t)) for t in periods]
         self.assertTrue(all(a >= b - 1e-12 for a, b in itertools.pairwise(values)))
 
-    def test_negative_period_is_outside_every_branch(self):
-        self.assertIsNone(self.h.get_spectral_acceleration(-0.1))
+    def test_negative_period_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.h.get_spectral_acceleration(-0.1)
+        with self.assertRaises(ValueError):
+            self.h.get_spectral_accelerations([0.1, -0.1])
+
+    def test_vectorised_spectra_match_the_scalar_ones(self):
+        periods = self.h.periods_array(max_period=4., npoints=40)
+        for damping, scale in ((0.05, 1.), (0.1, 0.7)):
+            with self.subTest(damping=damping, scale=scale):
+                np.testing.assert_allclose(
+                    self.h.get_spectral_accelerations(periods, damping, scale),
+                    [self.h.get_spectral_acceleration(t, damping, scale) for t in periods], rtol=1e-12)
+                np.testing.assert_allclose(
+                    self.h.get_spectral_displacements(periods, damping, scale),
+                    [self.h.get_spectral_displacement(t, damping, scale) for t in periods], rtol=1e-12)
 
     def test_damping_correction_factor_eta(self):
         # eta = sqrt(10 / (5 + xi%)) applied to the plateau

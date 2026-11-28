@@ -1,0 +1,86 @@
+# Analysis file of a multi-frame building: run it with
+#
+#     python main_multiframe.py examples/multiframe/analysis.yaml
+#
+# Relative paths are resolved against the folder of this file. Unknown keys are errors.
+
+# Kind of analysis (required): multiframe (main_multiframe.py) | single_frame (main.py)
+kind: multiframe
+
+# Structural data (required): the building JSON file. Units: lengths [m], areas [m²],
+# stresses [kPa] (25000 = 25 MPa), masses [t], loads [kN]. Keys of building.json:
+#   tag          integer identifier of the building, copied to the results
+#   masses       mass of each floor of the whole building [t], ground floor excluded
+#   materials    {concrete: {name, fc, E, epsilon_0, epsilon_u},
+#                 steel:    {name, fy, fu, E, epsilon_u}}   (`name` or the legacy `id`)
+#                 fc, fy, fu: strengths [kPa]; E: elastic modulus [kPa]; epsilon_*: strains [-]
+#   sections     {columns: [...], beams: [...]} shared by every frame; the position in the list
+#                 is the section tag used by the frames. Each section: {name, h, b, As, As1, cover,
+#                 eq_bar_diameter, Ast, s}: depth and width h, b [m]; bottom / top longitudinal
+#                 reinforcement As, As1 [m²]; cover [m]; equivalent bar diameter [m]; stirrup leg
+#                 area Ast [m²]; stirrup spacing s [m]. Names must be unique within a list.
+#   frames       {main_frames: [[frame, count], ...], cross_frames: [[frame, count], ...]}
+#                 `count` is the number of identical frames; main frames are summed into
+#                 `main_capacity`, cross frames into `cross_capacity` (null when the list is empty).
+#                 frame: {L, H, m, loads, columns, beams}
+#                   L        x of each vertical line of columns [m], starting at 0
+#                   H        z of each floor [m], ground floor excluded (cumulative)
+#                   m        mass of each floor of the frame [t]
+#                   loads    vertical load on every node [kN], from the ground floor up, left to
+#                            right: (floors + 1) * verticals values
+#                   columns  section tags, one row per storey from the bottom, one per vertical
+#                   beams    section tags, one row per floor from the bottom, one per bay
+input: building.json
+
+output:
+  # Results JSON: `tag`, `main_capacity`, `cross_capacity` and `masses`. Capacity curves are
+  # lists of [displacement [m], base shear [kN]] points; masses are in tonnes. (required)
+  results: results/capacity.json
+  # Folder where one CSV per frame (main_frame_<i>.csv, cross_frame_<i>.csv) with the moment [kNm],
+  # yielding/ultimate rotations [rad] and critical element of every node is written.
+  # null skips them. (optional)
+  subassemblies: null
+
+# Analysis options (whole block optional, every key optional). The values below are the
+# defaults, so this block can be dropped or trimmed to the keys you want to change.
+analysis:
+  # Sidesway mechanism of the capacity curve:
+  #   mixed_sidesway     beam-column hierarchy per node, with shear-moment interaction
+  #   no_shear_sidesway  same, neglecting the shear interaction
+  #   column_sidesway    soft-storey mechanism
+  #   beam_sidesway      strong-column weak-beam mechanism
+  mechanism: mixed_sidesway
+  # Direction of the lateral push: positive | negative (all mechanisms support both)
+  direction: positive
+
+  sections:
+    moment_curvature: stress_block  # stress_block: analytical, stress block for the concrete in compression
+    mn_domain: four_points          # four_points: tension, compression, balanced and limit points
+    shear: NZSEE2017                # NZSEE2017: shear formulation of NZSEE 2017 C5 (NTC2018 is not implemented yet)
+
+  subassembly:
+    # Strength hierarchy of a beam-column subassembly:
+    #   low  only the first element to break, for both moment and rotations
+    #   avg  combined capacity of the elements and average of the yielding points
+    #   tot  combined capacity of the elements and lowest of the yielding points
+    hierarchy: avg
+    # Equivalent stiffness of the critical elements:
+    #   avg  stiffness of all the elements
+    #   low  lowest stiffness
+    stiffness: avg
+
+  joints:
+    # Coefficient kj [-] of the joint principal tensile stress, by node type
+    # (internal / external: intermediate floors; top_*: roof floor)
+    tension_kj:
+      internal: 0.8
+      external: 0.42
+      top_internal: 0.42
+      top_external: 0.42
+    compression_kj: 0.6             # coefficient of the joint principal compressive stress [-]
+    # Joint rotations [rad] at yielding and at ultimate (ultimate > yielding). External values also
+    # apply to the column bases.
+    rotations:
+      internal: {yielding: 0.0075, ultimate: 0.015}
+      external: {yielding: 0.005, ultimate: 0.01}
+    cracking_rotation: 0.0002       # rotation at joint cracking [rad]
