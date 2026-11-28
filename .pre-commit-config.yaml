@@ -1,24 +1,17 @@
+default_stages: [pre-commit]
 repos:
-  - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v4.5.0
+  - repo: https://github.com/commitizen-tools/commitizen
+    rev: v4.19.0
     hooks:
-    - id: check-added-large-files
-    - id: check-case-conflict
-    - id: check-yaml
-    - id: check-ast
-    - id: check-merge-conflict
-    - id: double-quote-string-fixer
-    - id: trailing-whitespace
-      exclude: .github|.*\.(png|gwb)$
-      args: [--markdown-linebreak-ext=md]
-    - id: end-of-file-fixer
-      exclude: .github|.*\.(png|gwb)$r
+    - id: commitizen
+      stages: [commit-msg]
 
   - repo: https://github.com/PyCQA/autoflake
-    rev: v2.2.1
+    rev: v2.4.0
     hooks:
     - id: autoflake
       args: [--remove-all-unused-imports, --in-place]
+      exclude: ^(app/databricks/__init__\.py|migrations/.*)$
 
   - repo: https://github.com/pre-commit/pygrep-hooks
     rev: v1.10.0
@@ -28,13 +21,39 @@ repos:
     - id: python-check-mock-methods
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.1.8
+    rev: v0.16.9
     hooks:
+      # Run the linter.
       - id: ruff
+        exclude: app/models/database/__init__.py|migrations/.*
         args:
           - --fix
 
   - repo: https://github.com/pycqa/isort
-    rev: 5.13.1
+    rev: 9.0.1
     hooks:
       - id: isort
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.24.3  # Check compatibility with windows before updating (last working 8.24.3)
+    hooks:
+      - id: gitleaks
+
+  # this should go last since it will fix line endings broken by other tools
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+    - id: check-added-large-files
+    - id: check-case-conflict
+    - id: check-yaml
+    - id: check-ast
+    - id: check-merge-conflict
+    - id: detect-private-key
+    - id: name-tests-test
+      args: [--pytest-test-first]
+      exclude: ^tests/support/
+    - id: double-quote-string-fixer
+    - id: trailing-whitespace
+      exclude: .github
+      args: [--markdown-linebreak-ext=md]
+    - id: end-of-file-fixer
