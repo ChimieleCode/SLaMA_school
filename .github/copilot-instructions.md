@@ -16,6 +16,8 @@ Main pipeline (batch entry point is [main_multiframe.py](../main_multiframe.py))
 
 Configuration: [src/conf/config.yaml](../src/conf/config.yaml), parsed into `MNINTConfig` ([model/config.py](../model/config.py)). It is read at import time by `subassembly.py` and `basic_section.py` using a path relative to the repo root. Run scripts from the repo root.
 
+A SOLID refactor (Protocols, strategies, value-keyed caching) is planned. Before changing `src/` read [instructions/solid-architecture.instructions.md](instructions/solid-architecture.instructions.md) and [instructions/refactor-roadmap.instructions.md](instructions/refactor-roadmap.instructions.md); full design in [docs/](../docs/README.md).
+
 ## Build and Run
 
 - Install: `pip install -r requirements.txt` (a `.venv` also exists in the repo).
