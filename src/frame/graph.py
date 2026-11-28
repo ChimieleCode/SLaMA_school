@@ -1,6 +1,7 @@
 
-from typing import List, Set, Tuple
+
 from src.elements import Element
+
 
 class NodeNotFoundError(Exception):
     """
@@ -32,9 +33,9 @@ class Graph:
         """
         Adds a node to the graph and returns new node id
         """
+        self.__adj_list[self.__node_count] = set()
         self.__node_count += 1
         self.__nodes = range(self.__node_count)
-        self.__adj_list[self.__node_count] = set()
 
     def add_arch(self, i_node: int, j_node: int, weight: Element) -> None:
         """
@@ -48,13 +49,13 @@ class Graph:
         """
         return node in self.__nodes
 
-    def get_node_elements(self, node: int) -> List[Tuple[int, int, Element]]:
+    def get_node_elements(self, node: int) -> list[tuple[int, int, Element]]:
         """
         Returns the elements connected to specified node [(node-i, node-j, element), ...]
         """
         if node not in self.__nodes:
             raise NodeNotFoundError
-        elements = list()
+        elements = []
         for neighbour in self.__adj_list[node]:
             elements.append((node, *neighbour))
         return elements
@@ -64,10 +65,3 @@ class Graph:
         for key, item in  self.__adj_list.items():
             print_ += f'node {key} : {item} \n'
         return print_
-
-
-
-
-
-
-

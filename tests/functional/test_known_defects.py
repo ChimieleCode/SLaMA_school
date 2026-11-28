@@ -32,35 +32,24 @@ class ShimStatusTests(unittest.TestCase):
     """Documents which compatibility shims this checkout needs; update when a defect is fixed."""
 
     def test_shims_in_use_are_exactly_the_known_ones(self):
-        used = set(compat.APPLIED)
-        fx.load_sample_input('2')           # exercises the id -> name conversion
-        used |= compat.APPLIED
-        self.assertEqual(used, {
-            'validation_package_does_not_export_hazard_input',
-            'element_collection_api_mismatch',
+        self.assertEqual(set(compat.APPLIED), {
             'plotting_imports_missing_src_capacity_capacity',
-            'inputs_use_id_instead_of_name',
         })
 
 
-class InputFormatDefectTests(unittest.TestCase):
+class InputFormatTests(unittest.TestCase):
 
-    @unittest.expectedFailure
     def test_shipped_inputs_validate_as_written(self):
-        # Inputs/*.json use `id` for sections and materials, the validators require `name`
         MultiFrameInput(**json.loads((fx.INPUTS_DIR / '2.json').read_text()))
 
-    @unittest.expectedFailure
     def test_package_exports_the_validators(self):
         from model import validation
         self.assertTrue(hasattr(validation, 'Regular2DFrameInput'))      # main.py imports it from here
 
-    @unittest.expectedFailure
     def test_unsorted_heights_raise_a_validation_error(self):
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(ValidationError):
             Regular2DFrameInput(**{**fx.SMALL_FRAME, 'H': [6., 3.]})
 
-    @unittest.expectedFailure
     def test_unsorted_lengths_raise_a_validation_error(self):
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(ValidationError):
             Regular2DFrameInput(**{**fx.SMALL_FRAME, 'L': [0., 8., 4.]})
@@ -68,13 +57,11 @@ class InputFormatDefectTests(unittest.TestCase):
 
 class CollectionDefectTests(unittest.TestCase):
 
-    @unittest.expectedFailure
     def test_frame_builder_and_collection_agree_on_method_names(self):
-        self.assertNotIn('element_collection_api_mismatch', compat.APPLIED)
+        self.assertFalse(hasattr(ElementCollection, 'add_column_element'))
+        fx.build_small_model()      # builds the frame without any shim
 
-    @unittest.expectedFailure
     def test_element_added_after_reset_is_stored(self):
-        # functools.cache on add_column returns the stale, no longer stored, element
         collection = ElementCollection()
         section = fx.make_section(SectionType.Column)
         collection.add_column(section, 2.0, BasicElement)
@@ -85,7 +72,6 @@ class CollectionDefectTests(unittest.TestCase):
 
 class GraphDefectTests(unittest.TestCase):
 
-    @unittest.expectedFailure
     def test_node_added_to_the_graph_can_be_queried(self):
         graph = Graph(3)
         graph.add_node()
@@ -94,7 +80,6 @@ class GraphDefectTests(unittest.TestCase):
 
 class SubassemblyDefectTests(unittest.TestCase):
 
-    @unittest.expectedFailure
     def test_internal_node_rejects_beams_of_different_depth(self):
         sections = SectionCollection()
         sections.add_beam(fx.make_section(SectionType.Beam, name='B0', h=0.5))
@@ -102,20 +87,17 @@ class SubassemblyDefectTests(unittest.TestCase):
         sections.add_column(fx.make_section(SectionType.Column))
         builder = RegularFrameBuilder(fx.small_frame_input(beams=[[0, 1], [0, 1]]), sections, BasicElement)
         builder.build_frame()
-        # the guard compares the right beam with itself, so it can never fire
         with self.assertRaises(AssertionError):
             sa.SubassemblyFactory(builder.get_frame()).get_subassembly(4)
 
-    @unittest.expectedFailure
     def test_lowest_stiffness_algorithm_works(self):
         _, factory, _ = fx.build_small_model()
-        sa.get_low_stiffness(factory.get_subassembly(4))        # indexes SubHierarchy like a dict
+        self.assertGreater(sa.get_low_stiffness(factory.get_subassembly(4)), 0)
 
-    @unittest.expectedFailure
     def test_stiffness_dispatch_supports_the_low_setting(self):
         _, factory, _ = fx.build_small_model()
         with fx.override_subassembly_cfg(sub_stiffness='low'):
-            factory.get_subassembly(4).get_stiffness()
+            self.assertGreater(factory.get_subassembly(4).get_stiffness(), 0)
 
 
 class CapacityDefectTests(unittest.TestCase):

@@ -1,5 +1,3 @@
-from functools import cache
-
 from src.elements import Element
 from src.sections import Section
 
@@ -7,10 +5,9 @@ from src.sections import Section
 class ElementCollection:
 
     def __init__(self) -> None:
-        self._column_elements : list[Element] = list()
-        self._beam_elements : list[Element] = list()
+        self._column_elements : list[Element] = []
+        self._beam_elements : list[Element] = []
 
-    @cache
     def add_column(self, section: Section, L: float, _elementClass: type[Element]) -> Element:
         """Adds an element to the column element collection starting from a Section
 
@@ -32,7 +29,6 @@ class ElementCollection:
         self._column_elements.append(new_column)
         return new_column
 
-    @cache
     def add_beam(self, section: Section, L: float, _elementClass: type[Element]) -> Element:
         """Adds an element to the beam element collection starting from a Section
 
@@ -71,9 +67,9 @@ class ElementCollection:
         Resets the element collection
         """
         if beams:
-            self._beam_elements = list()
+            self._beam_elements = []
         if columns:
-            self._column_elements = list()
+            self._column_elements = []
 
     def __str__(self) -> str:
         print_ = ''

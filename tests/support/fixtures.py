@@ -94,19 +94,7 @@ def sample_tags() -> list[str]:
 
 
 def load_sample_input(tag: str | int) -> dict:
-    """Loads Inputs/<tag>.json, renaming legacy `id` keys to `name` (see compat.APPLIED)."""
-    data = json.loads((INPUTS_DIR / f'{tag}.json').read_text())
-    for group in ('columns', 'beams'):
-        for section in data['sections'][group]:
-            if 'id' in section and 'name' not in section:
-                section['name'] = section.pop('id')
-                compat.APPLIED.add('inputs_use_id_instead_of_name')
-    for material in ('concrete', 'steel'):
-        entry = data['materials'][material]
-        if 'id' in entry and 'name' not in entry:
-            entry['name'] = entry.pop('id')
-            compat.APPLIED.add('inputs_use_id_instead_of_name')
-    return data
+    return json.loads((INPUTS_DIR / f'{tag}.json').read_text())
 
 
 def validated_sample(tag: str | int) -> MultiFrameInput:

@@ -22,24 +22,6 @@ matplotlib.use('Agg')
 # Names of the shims that were actually needed on this checkout.
 APPLIED: set[str] = set()
 
-import model.validation as _validation
-from model.validation import hazard_input as _hazard_input
-
-# src.hazard imports NTC2018HazardInput from the (export-less) model.validation package.
-if not hasattr(_validation, 'NTC2018HazardInput'):
-    _validation.NTC2018HazardInput = _hazard_input.NTC2018HazardInput
-    APPLIED.add('validation_package_does_not_export_hazard_input')
-
-from src.collections.element_collection import ElementCollection
-
-# RegularFrameBuilder calls add_*_element, the collection only defines add_*.
-if not hasattr(ElementCollection, 'add_column_element'):
-    ElementCollection.add_column_element = ElementCollection.add_column
-    APPLIED.add('element_collection_api_mismatch')
-if not hasattr(ElementCollection, 'add_beam_element'):
-    ElementCollection.add_beam_element = ElementCollection.add_beam
-    APPLIED.add('element_collection_api_mismatch')
-
 import importlib.util
 
 # src/plotting/capacity_curves.py imports FrameCapacity from a module that no longer exists.

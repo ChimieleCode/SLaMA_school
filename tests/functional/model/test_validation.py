@@ -97,12 +97,10 @@ class BasicSectionInputTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             BasicSectionInput(**data)
 
-    def test_legacy_id_key_is_not_accepted_as_name(self):
-        # Inputs/*.json use `id`; see tests/functional/test_known_defects.py
+    def test_id_key_is_accepted_as_name(self):
         data = {k: v for k, v in self.DATA.items() if k != 'name'}
         data['id'] = 'B1'
-        with self.assertRaises(ValidationError):
-            BasicSectionInput(**data)
+        self.assertEqual(BasicSectionInput(**data).name, 'B1')
 
     def test_section_is_frozen(self):
         section = BasicSectionInput(**self.DATA)
@@ -195,7 +193,7 @@ class MultiFrameInputTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             self.validated.tag = 3
 
-    def test_every_shipped_input_validates_once_legacy_keys_are_renamed(self):
+    def test_every_shipped_input_validates(self):
         for tag in fx.sample_tags():
             with self.subTest(tag=tag):
                 self.assertEqual(MultiFrameInput(**fx.load_sample_input(tag)).tag, int(tag))

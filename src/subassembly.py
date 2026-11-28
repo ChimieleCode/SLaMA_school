@@ -1,9 +1,9 @@
 import math
 from dataclasses import dataclass, field
 from functools import cache, partial
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
-import model.config as config
+from model import config
 from model.enums import Direction, ElementType, NodeType
 from src.elements import Element
 from src.frame import RegularFrame
@@ -49,10 +49,10 @@ class Subassembly:
     axial           : float
     beam_length     : float
     column_length   : float
-    left_beam       : Optional[Element] = field(default=None)
-    right_beam      : Optional[Element] = field(default=None)
-    below_column    : Optional[Element] = field(default=None)
-    above_column    : Optional[Element] = field(default=None)
+    left_beam       : Element | None = field(default=None)
+    right_beam      : Element | None = field(default=None)
+    below_column    : Element | None = field(default=None)
+    above_column    : Element | None = field(default=None)
     node_type       : NodeType = field(init=False)
     downwind        : bool = field(init=False)
     upwind          : bool = field(init=False)
@@ -73,7 +73,7 @@ class Subassembly:
             assert self.right_beam is not None
             assert self.left_beam is not None
 
-            if self.right_beam.get_section().get_depth() != self.right_beam.get_section().get_depth():
+            if self.left_beam.get_section().get_depth() != self.right_beam.get_section().get_depth():
                 raise AssertionError(
                     """All the beams of a floor must have the same height in order to
                     work with this node formulaton"""
@@ -90,7 +90,7 @@ class Subassembly:
         return (self.above_column is not None) + (self.below_column is not None)
 
     @property
-    def _element_map(self) -> Dict[ElementType, Element | None]:
+    def _element_map(self) -> dict[ElementType, Element | None]:
         return {
             ElementType.AboveColumn: self.above_column,
             ElementType.BelowColumn: self.below_column,
@@ -115,7 +115,7 @@ class Subassembly:
         else:
             return NodeType.Internal
 
-    @cache
+    @cache  # noqa: B019
     def _shear_moment_conversion_factor(self) -> float:
         """
         Returns the conversion factor for the beam-column joint in order to b
@@ -295,7 +295,7 @@ class SubassemblyFactory:
         """
         self.__frame = frame
 
-    @cache
+    @cache  # noqa: B019
     def get_subassembly(self, node: int) -> Subassembly:
         """
         Returns the the subasssembly data as Subassembly object
@@ -306,7 +306,7 @@ class SubassemblyFactory:
         Returns:
             Subassembly: subassembly object
         """
-        subassembly: Dict[str, Any] = {
+        subassembly: dict[str, Any] = {
             'node' : node,
             'beam_length' : 0,
             'column_length' : 0
@@ -359,7 +359,7 @@ def flip_direction(direction: Direction) -> Direction:
         return Direction.Negative
     return Direction.Positive
 
-def get_node_rotations(node_type: NodeType) -> Tuple[float, float]:
+def get_node_rotations(node_type: NodeType) -> tuple[float, float]:
     """
     Returns the yielding and ultimate node rotations given node type
     """
@@ -367,11 +367,11 @@ def get_node_rotations(node_type: NodeType) -> Tuple[float, float]:
         return tuple(cfg.nodes.internal_node_rotation.__dict__.values())
     return tuple(cfg.nodes.external_node_rotation.__dict__.values())
 
-def find_weakest(capacities: Dict[ElementType, float]) -> ElementType | None:
+def find_weakest(capacities: dict[ElementType, float]) -> ElementType | None:
     # Find the weakest
     weakest = None
-    for key in capacities.keys():
-        if weakest is None or capacities[key] < capacities[weakest]:
+    for key, capacity in capacities.items():
+        if weakest is None or capacity < capacities[weakest]:
             weakest = key
 
     return weakest
@@ -715,7 +715,7 @@ def single_hierarchy(subassembly: Subassembly,
                   + (subassembly.right_beam is not None)
     conversion_factor = beam_number / columns_number
 
-    capacities = dict()
+    capacities = {}
 
     def delta_axial_curve(axial):
         return subassembly.delta_axial_moment(axial, direction)
@@ -924,6 +924,7 @@ def get_low_stiffness(subassembly: Subassembly,
         'column' : 0,
         'joint' : subassembly.domain_MN(subassembly.axial)/joint_rotation
     }
+    hierarchy = subassembly.get_hierarchy(direction)
     n_beams = 1
     if subassembly.node_type in INTERNAL_NODES:
         n_beams += 1
@@ -932,11 +933,11 @@ def get_low_stiffness(subassembly: Subassembly,
     if subassembly.above_column is not None:
         n_columns += 1
 
-    if subassembly.get_hierarchy()['element'] in BEAM_ELEMENTS:
+    if hierarchy.weakest in BEAM_ELEMENTS:
         stiffnesses['beam'] = (
             n_beams
-            * subassembly.get_hierarchy()['beam_equivalent']
-            / subassembly.get_hierarchy()['rotation_yielding']
+            * hierarchy.beam_eq
+            / hierarchy.rot_y
         )
     else:
         if subassembly.left_beam is not None:
@@ -951,11 +952,11 @@ def get_low_stiffness(subassembly: Subassembly,
                 / subassembly.right_beam.moment_rotation(direction).rot_y
             )
 
-    if subassembly.get_hierarchy()['element'] in COLUMN_ELEMENTS:
+    if hierarchy.weakest in COLUMN_ELEMENTS:
         stiffnesses['column'] = (
             n_columns
-            * subassembly.get_hierarchy()['beam_equivalent']
-            / subassembly.get_hierarchy()['rotation_yielding']
+            * hierarchy.beam_eq
+            / hierarchy.rot_y
         )
     else:
         stiffnesses['column'] += (

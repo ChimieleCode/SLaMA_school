@@ -39,12 +39,17 @@ class Regular2DFrameInput(BaseModel):
 
     @field_validator('m')
     def m_lenght_equal_to_H(cls, value, info):
+        # H is absent from info.data when its own validation failed: skip, the H error is reported
+        if 'H' not in info.data:
+            return value
         if len(value) != len(info.data.get('H')):
             raise ValueError('m and H must be the same lenght')
         return value
 
     @field_validator('loads')
     def loads_must_match_nodes(cls, value, info):
+        if 'H' not in info.data or 'L' not in info.data:
+            return value
         nodes = (len(info.data.get('H')) + 1) * len(info.data.get('L'))
         if len(value) != nodes:
             raise ValueError(f'loads values must match number of nodes \nexpected: {nodes}, got: {len(value)}')
@@ -53,6 +58,8 @@ class Regular2DFrameInput(BaseModel):
 
     @field_validator('columns')
     def columns_number_check(cls, value, info):
+        if 'H' not in info.data or 'L' not in info.data:
+            return value
         column_count = len(info.data.get('L')) * len(info.data.get('H'))
         if sum(len(floor) for floor in value) != column_count:
             raise ValueError('number of column tags does not match element count')
@@ -60,6 +67,8 @@ class Regular2DFrameInput(BaseModel):
 
     @field_validator('beams')
     def beams_number_check(cls, value, info):
+        if 'H' not in info.data or 'L' not in info.data:
+            return value
         beam_count = (len(info.data.get('L')) - 1) * len(info.data.get('H'))
         if sum(len(floor) for floor in value) != beam_count:
             raise ValueError('number of beam tags does not match element count')

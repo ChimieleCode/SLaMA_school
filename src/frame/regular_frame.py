@@ -37,32 +37,32 @@ class RegularFrame(Graph):
         self._loads = loads
 
     @property
-    @cache
+    @cache  # noqa: B019
     def spans(self) -> int:
         return len(self._lengths) - 1
 
     @property
-    @cache
+    @cache  # noqa: B019
     def verticals(self) -> int:
         return len(self._lengths)
 
     @property
-    @cache
+    @cache  # noqa: B019
     def floors(self) -> int:
         return len(self._heights)
 
     @property
-    @cache
+    @cache  # noqa: B019
     def floor_forces_distribution(self) -> list[float]:
         """
         Returns the force distribution according to NTC 2018
         """
         # See §7.3.3.2 of NTC2018
         force_height = sum(mass * height for mass, height in zip(self._masses, self._heights))
-        return list((mass * height) / force_height for mass, height in zip(self._masses, self._heights))
+        return [(mass * height) / force_height for mass, height in zip(self._masses, self._heights)]
 
     @property
-    @cache
+    @cache  # noqa: B019
     def forces_effective_height(self):
         """
         Returns the Heff of the force distribution
@@ -73,7 +73,7 @@ class RegularFrame(Graph):
             )
 
     @property
-    @cache
+    @cache  # noqa: B019
     def _delta_axial_ratios(self) -> dict:
         """
         Computes the delta axial ratios for all the external nodes old approch
@@ -203,7 +203,7 @@ class RegularFrame(Graph):
         else:
             return self._lengths[span + 1] - self._lengths[span]
 
-    @cache
+    @cache  # noqa: B019
     def get_delta_axial(self, node: int) -> float:
         """
         Returns the deltaN value normalized for a column moment of 1 kNm given the id of node Gnetile PhD thesis
@@ -326,7 +326,7 @@ class RegularFrameBuilder:
             for vertical in range(self._frame.verticals):
                 node = vertical + (floor * self._frame.verticals)
                 column_data = self.__column_length(floor, vertical)
-                element = self._elements.add_column_element(
+                element = self._elements.add_column(
                     section=self._sections.get_columns()[column_data['tag']],
                     L=round(column_data['length'], ndigits=2),
                     _elementClass=self._element_object
@@ -340,7 +340,7 @@ class RegularFrameBuilder:
             for span in range(self._frame.spans):
                 node = span + ((floor + 1) * self._frame.verticals)
                 beam_data = self.__beam_length(floor, span)
-                element = self._elements.add_beam_element(
+                element = self._elements.add_beam(
                     section=self._sections.get_beams()[beam_data['tag']],
                     L=round(beam_data['length'], ndigits=2),
                     _elementClass=self._element_object

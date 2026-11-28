@@ -1,11 +1,11 @@
-from pydantic import BaseModel
+from pydantic import AliasChoices, BaseModel, Field
 
 
 class SimpleConcreteInput(BaseModel):
     """
     Data validator model of concrete with minimal parameters
     """
-    name        : str
+    name        : str = Field(validation_alias=AliasChoices('name', 'id'))
     fc          : float
     E           : float
     epsilon_0   : float
@@ -19,7 +19,7 @@ class SimpleSteelInput(BaseModel):
     """
     Data validator model of steel with minimal parameters
     """
-    name        : str
+    name        : str = Field(validation_alias=AliasChoices('name', 'id'))
     fy          : float
     fu          : float
     E           : float

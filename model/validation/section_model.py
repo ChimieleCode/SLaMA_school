@@ -1,6 +1,5 @@
-from typing import List
 
-from pydantic import BaseModel, field_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 
 class BasicSectionInput(BaseModel):
@@ -15,15 +14,15 @@ class BasicSectionInput(BaseModel):
     eq_bar_diameter : float
     Ast             : float
     s               : float
-    name            : str
+    name            : str = Field(validation_alias=AliasChoices('name', 'id'))
 
     class Config:
         frozen = True
 
 
 class BasicSectionCollectionInput(BaseModel):
-    columns : List[BasicSectionInput]
-    beams   : List[BasicSectionInput]
+    columns : list[BasicSectionInput]
+    beams   : list[BasicSectionInput]
 
     @field_validator('columns', 'beams')
     def section_name_no_duplicates(cls, value):

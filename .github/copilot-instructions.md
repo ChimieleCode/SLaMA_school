@@ -37,11 +37,10 @@ A SOLID refactor (Protocols, strategies, value-keyed caching) is planned. Before
 
 ## Known Inconsistencies (ask before fixing)
 
-- `Inputs/*.json` section entries use `id`, but `BasicSectionInput` ([model/validation/section_model.py](../model/validation/section_model.py)) requires `name`. Validation of the sample `Inputs/2.json` will fail as written.
 - [run_batch.sh](../run_batch.sh) reads `inputs/` (lowercase; the folder is `Inputs/`), passes `--consider_shear` (not defined in `main_multiframe.py`), and calls `main_multiframe.py` with flags it does not accept.
 - [main.py](../main.py) expects `Inputs/Frame.json`, `Inputs/Sections.json`, and `Inputs/Materials.json`. These are not present; older copies are in `old/` and `OLD_Inputs/`.
 - [README.md](../README.md) has an outdated project tree, config snippet, and Python version (the code uses `X | None` and `list[...]`, which need Python 3.10+).
 - `export_subassemblies_as_csv` works (the "does not work now" comment in `main_multiframe.py` is stale), but the CLI parses `--subs` and never passes it to `main()`.
-- `ElementCollection` has `add_column`/`add_beam`, but `RegularFrameBuilder.build_frame` calls `add_column_element`/`add_beam_element`, so `main_multiframe.py` cannot build a frame as written. `model.validation` exports nothing, so `src.hazard`, `src.performance` and `main.py` fail to import. `src/plotting/capacity_curves.py` imports a missing `src.capacity.capacity`. The test suite shims these in `tests/support/compat.py`.
-- `mixed_sidesway` raises for `Direction.Negative`. `get_low_stiffness`, `src/capacity/damaged_slama.py` and `src/capacity/mixed_sidesway_correctted.py` index dataclasses like dicts and fail. `compute_ISD` cannot use the 3-point curves the pipeline produces.
+- `src/plotting/capacity_curves.py` imports a missing `src.capacity.capacity`. The test suite shims this in `tests/support/compat.py`.
+- `mixed_sidesway` raises for `Direction.Negative`. `src/capacity/damaged_slama.py` and `src/capacity/mixed_sidesway_correctted.py` index dataclasses like dicts and fail. `compute_ISD` cannot use the 3-point curves the pipeline produces.
 - The full list, each as an `expectedFailure` test, is in `tests/functional/test_known_defects.py`.
