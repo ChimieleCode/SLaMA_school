@@ -6,3 +6,4 @@ scipy >= 1.8.1
 pyyaml >= 6.0.1
 pre-commit == 4.2.0
 typing_extensions >= 4.5
+openseespy >= 3.5        # only to run the OpenSees model written by src/export/opensees.py

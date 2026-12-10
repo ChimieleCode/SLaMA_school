@@ -39,7 +39,8 @@ class LegacyMechanismTests(unittest.TestCase):
     def test_legacy_mechanisms_warn_of_pending_deprecation(self):
         calls = (
             (mixed_sidesway_low_yielding, {}),
-            (mixed_sidesway_sub_stiff, {}),
+            # mixed_sidesway_sub_stiff (SLaMA_stiffness) is not deprecated: registered as `sub_stiffness_sidesway`
+            # (Matteoni et al. 2023), see test_sub_stiffness_mechanism_is_registered
             (damaged_mixed_sidesway, {'drift': 1e-4}),
             (damaged_sidesway_sub_stiff, {'drift': 1e-4}),
         )
@@ -48,6 +49,41 @@ class LegacyMechanismTests(unittest.TestCase):
                 with self.assertWarns(PendingDeprecationWarning) as caught:
                     mechanism(self.factory, self.frame, **kwargs)
                 self.assertIn('Pending deprecation', str(caught.warning))
+
+    def test_sub_stiffness_mechanism_is_registered(self):
+        from src.enums import MechanismType
+        from src.settings import MECHANISMS
+        self.assertIs(MECHANISMS[MechanismType('sub_stiffness_sidesway')], mixed_sidesway_sub_stiff)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', PendingDeprecationWarning)
+            capacity = mixed_sidesway_sub_stiff(self.factory, self.frame)
+        self.assert_valid_curve(capacity)
+        # yield point at a base shear not larger than the ultimate one (Matteoni et al. 2023, Fig. 5)
+        self.assertLessEqual(capacity.base_shear[0], capacity.base_shear[-1])
+
+    def test_integrated_mixed_sway_caps_the_moments_at_the_frame_rotation(self):
+        from unittest import mock
+        from src.capacity import integrated_sway
+        with mock.patch.object(integrated_sway, 'PARABOLIC_MIN_FLOORS', 99):
+            cap = integrated_sway.integrated_mixed_sidesway(self.factory, self.frame)
+        # yield and ultimate base shears never exceed the full mechanism of the same frame
+        full = mixed_sidesway_sub_stiff(self.factory, self.frame).base_shear[-1]
+        self.assertLessEqual(cap.base_shear[1], cap.base_shear[2] + 1e-9)
+        self.assertLessEqual(cap.base_shear[2], 1.2 * full)      # base columns at the mechanism axial load
+        self.assertLessEqual(cap.disp[1], cap.disp[2] + 1e-12)
+
+    def test_mechanism_axial_matches_the_opensees_export(self):
+        from src.capacity.integrated_sway import mechanism_axial
+        from src.export.opensees import slama_axial_loads
+        loads = slama_axial_loads(self.frame, self.factory)
+        sub = self.factory.get_subassembly(self.frame.get_node_id(floor=1, vertical=0))
+        self.assertEqual(loads['C1-0'], mechanism_axial(sub))
+
+    def test_integrated_sidesway_never_exceeds_its_mixed_part(self):
+        from src.capacity import integrated_sway
+        mixed = integrated_sway.integrated_mixed_sidesway(self.factory, self.frame)
+        governing = integrated_sway.integrated_sidesway(self.factory, self.frame)
+        self.assertLessEqual(governing.base_shear[-1], mixed.base_shear[-1] + 1e-9)
 
     def assert_valid_curve(self, capacity):
         self.assertIsInstance(capacity, FrameCapacity)
