@@ -335,10 +335,10 @@ class ShearCapacityNZSEE2017Tests(unittest.TestCase):
     def test_result_is_a_shear_envelope(self):
         self.assertIsInstance(self.section.shear_capacity(2.0), ShearEnvelope)
 
-    def test_ntc2018_formulation_is_declared_but_not_implemented(self):
+    def test_ntc2018_formulation_resolves_to_the_circolare_model(self):
+        from src.sections.models.ntc2018_shear import ntc2018_shear
         options = AnalysisOptions(sections={'shear': 'NTC2018'})
-        with self.assertRaises(NotImplementedError):
-            AnalysisSettings.from_options(options)
+        self.assertIs(AnalysisSettings.from_options(options).shear, ntc2018_shear)
 
 
 class PlasticHingeLengthTests(unittest.TestCase):

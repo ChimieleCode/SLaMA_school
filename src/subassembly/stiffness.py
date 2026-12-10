@@ -29,12 +29,30 @@ from src.subassembly.common import (
 from src.subassembly.subassembly import Subassembly
 
 
+def joint_stiffness_rotation(sub: Subassembly) -> float:
+    """
+    Rotation that defines the joint stiffness (joint moment capacity / rotation) in the subassembly
+
+    `joints.backbone = trilinear`: cracking rotation (original implementation; not stated by Matteoni et al. 2023);
+    `bilinear`: yield rotation of the joint, secant as for beams and columns, same backbone as the OpenSees spring.
+    """
+    if getattr(sub.joint, 'bilinear_backbone', False):
+        return sub.joint.rotations(sub)[0]
+    return sub.joint.cracking_rotation
+
+
 def total_stiffness(
     sub: Subassembly,
     direction: Direction = Direction.Positive
 ) -> float:
     """
     Series combination of beams, columns and joint (weakest element works in parallel with undamaged one)
+
+    Matteoni et al. (2023), COMPDYN, Eq. 1 and Fig. 4: beams in parallel, columns in parallel, both in
+    series with the joint; K_sub = 1/n_beam * (1/(Kb1+Kb2) + 1/(Kc1+Kc2) + 1/(n_col*Kj))^-1. Element
+    stiffness = yield moment / yield rotation of its moment-rotation. Joint stiffness = joint moment
+    capacity (equivalent column moment) / joint rotation of `joint_stiffness_rotation` (cracking by
+    default, original implementation; yield with `joints.backbone = bilinear`): the paper does not state it.
 
     Args:
         sub: subassembly to analyse.
@@ -45,7 +63,7 @@ def total_stiffness(
     """
     counter_direction = flip_direction(direction)
 
-    joint_rotation = sub.joint.cracking_rotation
+    joint_rotation = joint_stiffness_rotation(sub)
 
     # base nodes are not supported; every other node has a column below
     assert sub.below_column is not None
@@ -123,7 +141,7 @@ def lowest_stiffness(
     """
     counter_direction = flip_direction(direction)
 
-    joint_rotation = sub.joint.cracking_rotation
+    joint_rotation = joint_stiffness_rotation(sub)
 
     stiffnesses = {
         'beam' : 0,

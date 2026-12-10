@@ -110,6 +110,12 @@ class PrincipalStressJoint:
     internal_rotations: tuple[float, float]
     external_rotations: tuple[float, float]
     cracking_rotation: float
+    # accept interior nodes with beams of different depth (joints.unequal_beam_depths)
+    allow_unequal_beams: bool = False
+    # elastic-perfectly plastic backbone, secant to the yield rotation (joints.backbone)
+    bilinear_backbone: bool = False
+    # rotations are panel shear deformations (joints.rotation_reference = panel)
+    panel_rotations: bool = False
 
     def tension_kj(self, node_type: NodeType) -> float | None:
         """Returns the principal tension coefficient of a node type, None for Base."""

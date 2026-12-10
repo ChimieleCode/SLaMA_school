@@ -56,6 +56,7 @@ from src.io.mappers import (
     build_frame_sections,
     to_concrete,
     to_frame_geometry,
+    to_materials,
     to_steel,
 )
 from src.io.schemas import (
@@ -186,8 +187,7 @@ def compute_capacity_curve(
         FrameCapacity: capacity curve of the frame, displacement [m] and base shear [kN]
     """
     # Map validated input to domain objects
-    steel = to_steel(validated_materials.steel)
-    concrete = to_concrete(validated_materials.concrete)
+    concrete, steel = to_materials(validated_materials)       # by name (lists allowed)
     sections = build_frame_sections(validated_sections, concrete, steel, settings)
 
     # Build frame model

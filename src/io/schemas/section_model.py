@@ -20,7 +20,7 @@ class BasicSectionInput(BaseModel):
 
     Keys validated: `name` (or `id`), `h` and `b` (depth and width [m]), `As` and `As1`
     (bottom and top longitudinal reinforcement area [m²]), `cover` [m], `eq_bar_diameter` [m],
-    `Ast` (stirrup leg area [m²]) and `s` (stirrup spacing [m]).
+    `Ast` (stirrup leg area [m²]), `s` (stirrup spacing [m]) and, optionally, `stirrup_hook_angle` [deg].
     """
     h               : float
     b               : float
@@ -31,6 +31,12 @@ class BasicSectionInput(BaseModel):
     Ast             : float
     s               : float
     name            : str = Field(validation_alias=AliasChoices('name', 'id'))
+    # Optional: angle of the stirrup hooks [deg]; 90 or less makes the confinement ineffective
+    # (NZSEE 2017 C5.5.2.1, p. C5-63; NTC 2018 Circolare C8.7.2.3.2). None: stirrups assumed closed
+    stirrup_hook_angle : float | None = None
+    # Optional: name of the concrete and of the steel of the section when `materials` holds lists
+    concrete_id     : str | None = None
+    steel_id        : str | None = None
 
     class Config:
         frozen = True

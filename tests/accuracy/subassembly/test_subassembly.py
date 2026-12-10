@@ -51,7 +51,8 @@ class SmallFrameTopologyTests(unittest.TestCase):
                 self.assertIs(self.sub(node).node_type, node_type)
 
     def test_joint_tension_factor_comes_from_config(self):
-        self.assertEqual(self.sub(3).joint.tension_kj(self.sub(3).node_type), 0.42)
+        # NZSEE joint (default): exterior from the anchorage (plain hooked, 0.2), interior 0.8
+        self.assertEqual(self.sub(3).joint.tension_kj(self.sub(3).node_type), 0.2)
         self.assertEqual(self.sub(4).joint.tension_kj(self.sub(4).node_type), 0.8)
         self.assertEqual(self.sub(6).joint.tension_kj(self.sub(6).node_type), 0.42)
         self.assertEqual(self.sub(7).joint.tension_kj(self.sub(7).node_type), 0.42)
@@ -141,8 +142,9 @@ class JointCapacityTests(unittest.TestCase):
         return 0.85 * self.A * strength * 1e3 * math.sqrt(1 + axial * 1e-3 / (self.A * strength)) * conv
 
     def test_external_joint_in_tension(self):
+        # NZSEE joint (default): plain hooked bars, kj = 0.2 (NZSEE 2017 C5.5.3.1)
         conv = self.conversion(2.0, 3.0, 0.5, 0.4, 0.47, internal=False, top=False)
-        self.assertAlmostEqual(self.factory.get_subassembly(3).joint_moment_capacity(200.), self.tension_capacity(0.42, 200., conv), places=9)
+        self.assertAlmostEqual(self.factory.get_subassembly(3).joint_moment_capacity(200.), self.tension_capacity(0.2, 200., conv), places=9)
 
     def test_top_external_joint_uses_the_top_column_factor(self):
         conv = self.conversion(2.0, 1.5, 0.5, 0.4, 0.47, internal=False, top=True)

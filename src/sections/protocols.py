@@ -60,8 +60,9 @@ class PlasticHingeStrategy(Protocol):
     Computes the plastic hinge length of a section
     """
 
-    def __call__(self, data: RCSectionData, s: SteelModel, L: float) -> float:
-        """Plastic hinge length [m] for an element of length ``L`` [m]"""
+    def __call__(self, data: RCSectionData, s: SteelModel, L: float, c: ConcreteModel) -> float:
+        """Plastic hinge length [m] for an element of length ``L`` [m]; some codes use the concrete
+        strength (NTC 2018 Circolare Eq. C8.7.2.6)"""
         ...
 
 

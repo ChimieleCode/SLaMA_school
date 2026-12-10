@@ -192,3 +192,55 @@ def _capacity_point(b: float, h: float, d_top: float, d_bot: float, As_top: floa
         return 0.0, 0.0
     moment, curvature = min(candidates, key=lambda mc: mc[1])
     return moment, curvature
+
+
+def _confined_capacity_point(b: float, h: float, d_top: float, d_bot: float, As_top: float, As_bot: float,
+                             core, E_s: float, fy_s: float, es_u: float, axial: float,
+                             n_steps: int = 60) -> tuple[float, float]:
+    """
+    Peak moment [kNm] and capacity curvature [1/m] of a section whose cover has spalled, with the
+    confined core (``core``: `ConfinedCore`) following the stress-strain law of Mander et al. (1988).
+
+    The moment-curvature is traced by increasing the strain of the top core fibre up to core.eps_cu,
+    solving the equilibrium on the neutral axis depth at every step. The capacity curvature is the first
+    of (NZSEE 2017, C5.5.2.1, note to Table C5.6): (i) a drop of the moment below 80% of the peak,
+    (ii) the confined-concrete strain limit core.eps_cu, (iii) the steel strain limit es_u (bottom
+    steel). Moments about the mid-height of the gross section. Returns (0, 0) if no step is in
+    equilibrium with the axial load.
+    """
+    from src.sections.models.confinement import mander_stress
+
+    top, h_c, b_c = core.offset, core.h_c, core.b_c
+    dt, dbot = d_top - top, d_bot - top          # steel depths from the top of the core
+
+    def state(eps_top: float, x: float) -> tuple[float, float]:
+        depth = min(x, h_c)
+        y = np.linspace(0.0, depth, 121)
+        sig = np.array([mander_stress(eps_top * (1.0 - yi / x), core) for yi in y])
+        f_c = float(np.trapezoid(sig, y)) * b_c
+        m_c = float(np.trapezoid(sig * (0.5 * h - top - y), y)) * b_c
+        f_top = _steel_stress(eps_top * (x - dt) / x, E_s, fy_s) * As_top
+        f_bot = _steel_stress(eps_top * (x - dbot) / x, E_s, fy_s) * As_bot
+        return f_c + f_top + f_bot, m_c + f_top * (0.5 * h - d_top) + f_bot * (0.5 * h - d_bot)
+
+    m_peak, phi_cap, last = 0.0, 0.0, None
+    for eps_top in np.linspace(core.eps_cu / n_steps, core.eps_cu, n_steps):
+        f = lambda x: state(eps_top, x)[0] - axial   # noqa: E731
+        x_lo, x_hi = 1e-6 * dbot, 50.0 * h
+        if f(x_lo) * f(x_hi) >= 0:
+            if last is None:
+                continue                             # strain still too small to carry the axial load
+            break                                    # the axial load exceeds the capacity at this strain
+        x = brentq(f, x_lo, x_hi, xtol=1e-9)
+        m, phi = state(eps_top, x)[1], eps_top / x
+        eps_steel = eps_top * (x - dbot) / x
+        if eps_steel <= -es_u:                       # (iii) steel strain limit: interpolate to it
+            if last is not None:
+                e0, p0 = last
+                phi = p0 + (phi - p0) * (-es_u - e0) / (eps_steel - e0)
+            m_peak, phi_cap = max(m_peak, m), phi
+            break
+        if m < 0.8 * m_peak:                         # (i) strength drop
+            break
+        m_peak, phi_cap, last = max(m_peak, m), phi, (eps_steel, phi)
+    return m_peak, phi_cap

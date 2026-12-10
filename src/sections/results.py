@@ -44,6 +44,15 @@ class ShearEnvelope:
     cap_residual: float
     duc_undamaged: float
     duc_residual: float
+    # Intermediate (ductility, shear [kN]) points between the undamaged and the residual ones, for codes whose degradation is not a single line (NTC 2018 Circolare C8.7.2.3.5),
+    # and the kind of ductility: 'curvature' (theta = theta_y + (mu - 1) Lp phi_y, NZSEE 2017) or
+    # 'rotation' (theta = mu theta_y, NTC 2018 Circolare and ASCE 41).
+    points: tuple[tuple[float, float], ...] = ()
+    ductility: str = 'curvature'
+
+    def polyline(self) -> list[tuple[float, float]]:
+        """(ductility, shear) points from the undamaged to the residual capacity"""
+        return [(self.duc_undamaged, self.cap_undamaged), *self.points, (self.duc_residual, self.cap_residual)]
 
 
 @dataclass(frozen=True)
