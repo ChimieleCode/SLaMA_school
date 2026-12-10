@@ -9,6 +9,9 @@ Changes from Michele's original implementation (commit 1a29efe):
   implementing `MNDomainStrategy` (it is stateless, so no class); the formulas are unchanged.
 - The `@cache` on the function moved to the module-level cache of `rc_section`, keyed on values.
 - Materials are typed with the material Protocols; docstring states the units.
+
+The stress of the top reinforcement at points B and C is limited to +/-fy, also when it is in tension
+(elastic-perfectly plastic steel, NTC 2018 4.1.2.1.2.2).
 """
 
 from src.enums import Direction
@@ -28,7 +31,7 @@ def four_points_mn_domain(
 
     A: pure tension, B: balanced point with concrete at ultimate strain and the bottom steel at 1%
     strain, C: concrete at ultimate strain and bottom steel at yielding, D: pure compression.
-    The concrete uses a rectangular stress block (0.8 fc over 0.8 of the neutral axis depth).
+    The concrete uses a rectangular stress block (fc over 0.8 of the neutral axis depth).
 
     Args:
         data: validated section data for a given section object
@@ -67,12 +70,12 @@ def four_points_mn_domain(
 
     axial_B = (
         neutral_axis * 0.8 * b * fc
-        + As_top * min(E_s * es_top, fy_s)
+        + As_top * max(-fy_s, min(E_s * es_top, fy_s))
         - As_bot * fy_s
         )
     moment_B = (
         neutral_axis * 0.8 * b * fc * (h/2 - 0.4 * neutral_axis)
-        + As_top * min(E_s * es_top, fy_s) * (h/2 - cop)
+        + As_top * max(-fy_s, min(E_s * es_top, fy_s)) * (h/2 - cop)
         + As_bot * fy_s * (h/2 - cop)
     )
 
@@ -82,12 +85,12 @@ def four_points_mn_domain(
 
     axial_C = (
         neutral_axis * 0.8 * b * fc
-        + As_top * min(E_s * es_top, fy_s)
+        + As_top * max(-fy_s, min(E_s * es_top, fy_s))
         - As_bot * fy_s
         )
     moment_C = (
         neutral_axis * 0.8 * b * fc * (h/2 - 0.4 * neutral_axis)
-        + As_top * min(E_s * es_top, fy_s) * (h/2 - cop)
+        + As_top * max(-fy_s, min(E_s * es_top, fy_s)) * (h/2 - cop)
         + As_bot * fy_s * (h/2 - cop)
     )
 

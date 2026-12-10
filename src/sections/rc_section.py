@@ -20,6 +20,9 @@ Changes from Michele's original implementation (commit 1a29efe):
   `get_steel`, `get_section_type`, `get_section_data` -> attributes `concrete`, `steel`, `section_type`,
   `data`.
 - Materials are typed with the `ConcreteModel`/`SteelModel` Protocols; docstrings state units.
+
+The shear strategy receives the section type: the codes give different expressions for beams and
+columns (NZSEE 2017 Eqs. C5.26 and C5.27, degradation of the concrete contribution).
 """
 from dataclasses import dataclass
 from functools import cache
@@ -83,9 +86,9 @@ def _mn_domain(model: MNDomainStrategy, data: RCSectionData, concrete: ConcreteM
 
 @cache
 def _shear_capacity(model: ShearStrategy, data: RCSectionData, concrete: ConcreteModel,
-                    steel: SteelModel, L: float, axial: float) -> ShearEnvelope:
+                    steel: SteelModel, L: float, axial: float, section_type: SectionType) -> ShearEnvelope:
     """Cached call of a shear strategy, keyed on the value of every argument"""
-    return model(data, concrete, steel, L, axial)
+    return model(data, concrete, steel, L, axial, section_type)
 
 
 @cache
@@ -206,7 +209,7 @@ class RCSection:
         """
         return _shear_capacity(
             self.shear_model, self.data, self.concrete, self.steel,
-            round(L, ndigits=2), round(axial, ndigits=2)
+            round(L, ndigits=2), round(axial, ndigits=2), self.section_type
         )
 
     def plastic_hinge_length(self, L: float) -> float:

@@ -67,3 +67,8 @@ class SteelModel(Protocol):
     def epsilon_y(self) -> float:
         """Yield strain, ``fy / E`` [-]"""
         ...
+
+    @property
+    def epsilon_u(self) -> float:
+        """Ultimate strain [-], limit strain of the steel-rupture capacity point"""
+        ...

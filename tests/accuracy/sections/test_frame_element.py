@@ -32,16 +32,17 @@ def nominal(element, direction=Direction.Positive, axial=0.):
     }
 
 
-# Parameter sets (length, Ast, stirrup spacing, axial) that land on each branch of moment_rotation.
+# Parameter sets (length, Ast, stirrup spacing, axial) that land on each branch of moment_rotation,
+# for a column element (NZSEE 2017 shear: the axial load contributes to the shear of columns only).
 FRAGILE = {'L': 0.6, 'Ast': 2e-6, 's': 0.1, 'axial': 0.}               # elastic shear failure
-RESIDUAL_ABOVE = {'L': 0.6, 'Ast': 5e-4, 's': 0.1, 'axial': 0.}         # residual shear >= moment capacity
-SLOPE_NO_CROSS = {'L': 0.6, 'Ast': 2e-4, 's': 0.1, 'axial': 600.}       # shear envelope never meets the curve
-INTERSECTION = {'L': 0.6, 'Ast': 2e-4, 's': 0.1, 'axial': 200.}         # crosses inside the envelope
-INTERSECTION_EXTENDED = {'L': 0.6, 'Ast': 2e-4, 's': 0.1, 'axial': 0.}  # envelope extended past residual rotation
+RESIDUAL_ABOVE = {'L': 0.6, 'Ast': 1e-4, 's': 0.1, 'axial': 0.}         # residual shear >= moment capacity
+SLOPE_NO_CROSS = {'L': 0.6, 'Ast': 5e-5, 's': 0.1, 'axial': 600.}       # shear envelope never meets the curve
+INTERSECTION = {'L': 0.6, 'Ast': 5e-5, 's': 0.1, 'axial': 200.}         # crosses inside the envelope
+INTERSECTION_EXTENDED = {'L': 0.6, 'Ast': 5e-5, 's': 0.1, 'axial': 0.}  # envelope extended past residual rotation
 
 
 def element_for(params):
-    return fx.make_element(params['L'], Ast=params['Ast'], s=params['s'])
+    return fx.make_element(params['L'], SectionType.Column, Ast=params['Ast'], s=params['s'])
 
 
 def reference_for(params):
