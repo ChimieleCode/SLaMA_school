@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from src.enums import Direction
+    from src.enums import Direction, SectionType
     from src.materials.protocols import ConcreteModel, SteelModel
     from src.sections.rc_section import RCSectionData
     from src.sections.results import MNDomain, MomentCurvature, ShearEnvelope
@@ -49,8 +49,9 @@ class ShearStrategy(Protocol):
     """
 
     def __call__(self, data: RCSectionData, c: ConcreteModel, s: SteelModel,
-                 L: float, axial: float) -> ShearEnvelope:
-        """Shear envelope for an element of length ``L`` [m] under ``axial`` load [kN]"""
+                 L: float, axial: float, section_type: SectionType) -> ShearEnvelope:
+        """Shear envelope for an element of length ``L`` [m] under ``axial`` load [kN]; beams and
+        columns use different expressions in the codes (e.g. NZSEE 2017 Eqs. C5.26 and C5.27)"""
         ...
 
 

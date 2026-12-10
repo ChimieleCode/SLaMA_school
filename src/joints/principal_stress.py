@@ -74,6 +74,22 @@ def _shear_moment_conversion_factor(node_type: NodeType,
     )
 
 
+def effective_joint_width(sub: Subassembly) -> float:
+    """
+    Effective joint width bj [m] (NZS 3101:2006 15.3.4; NZSEE 2017 C5, Eqs. C5I.11-C5I.12): with column width
+    bc and beam width bw (the wider beam at the node), bj = min(bc, bw + 0.5 hc) if bc >= bw, otherwise
+    bj = min(bw, bc + 0.5 hc).
+    """
+    assert sub.below_column is not None
+    col = sub.below_column.section_at(End.J)
+    bc, hc = col.width, col.height
+    widths = [b.section_at(e).width for b, e in ((sub.right_beam, End.I), (sub.left_beam, End.J)) if b is not None]
+    if not widths:
+        return bc
+    bw = max(widths)
+    return min(bc, bw + 0.5 * hc) if bc >= bw else min(bw, bc + 0.5 * hc)
+
+
 @dataclass(frozen=True)
 class PrincipalStressJoint:
     """
@@ -143,10 +159,7 @@ class PrincipalStressJoint:
         kj = self.tension_kj(sub.node_type)
         # every node type except Base has a coefficient, and Base uses ColumnBaseJoint
         assert kj is not None
-        node_area = (
-            sub.below_column.section_at(End.J).width
-            * sub.below_column.section_at(End.J).height
-        )
+        node_area = effective_joint_width(sub) * sub.below_column.section_at(End.J).height
         tensile_strength_MPa = kj * math.sqrt(
             sub.below_column.section_at(End.J).concrete.fc * 10**-3
         )

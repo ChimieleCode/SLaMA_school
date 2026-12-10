@@ -25,7 +25,7 @@ class Steel:
         fy: yield strength [kPa]
         fu: ultimate strength [kPa]
         E: elastic modulus [kPa]
-        epsilon_u: ultimate strain [-] (stored, not used by any current strategy)
+        epsilon_u: ultimate strain [-] (limit strain of the steel-rupture capacity point)
     """
     name        : str
     fy          : float
