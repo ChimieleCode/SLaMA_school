@@ -38,13 +38,15 @@ class AnalysisOptionsTests(unittest.TestCase):
         self.assertIs(self.options.direction, analysis.PushDirection.Positive)
         self.assertIs(self.options.sections.moment_curvature, analysis.MomentCurvatureAlg.StressBlock)
         self.assertIs(self.options.sections.shear, analysis.ShearFormula.NZSEE2017)
-        self.assertIs(self.options.sections.mn_domain, analysis.DomainMNAlg.FourPoints)
+        self.assertIs(self.options.sections.mn_domain, analysis.DomainMNAlg.Analytic)
         self.assertIs(self.options.subassembly.hierarchy, analysis.SubHyerarchyAlg.Average)
         self.assertIs(self.options.subassembly.stiffness, analysis.SubStiffnessAlg.Average)
 
     def test_joint_tension_factors(self):
         kj = self.options.joints.tension_kj
-        self.assertEqual((kj.internal, kj.external, kj.top_internal, kj.top_external), (0.8, 0.42, 0.42, 0.42))
+        self.assertEqual((kj.top_internal, kj.top_external), (0.42, 0.42))
+        self.assertIs(self.options.joints.model, analysis.JointModelAlg.NZSEE)
+        self.assertIs(self.options.joints.exterior_anchorage, analysis.ExteriorAnchorage.PlainHooked)
 
     def test_node_rotation_limits(self):
         rotations = self.options.joints.rotations
@@ -66,9 +68,9 @@ class AnalysisOptionsTests(unittest.TestCase):
             AnalysisOptions(joints={'tension_kj_values': {}})
 
     def test_partial_options_keep_the_other_defaults(self):
-        options = AnalysisOptions(joints={'tension_kj': {'internal': 0.5}})
-        self.assertEqual(options.joints.tension_kj.internal, 0.5)
-        self.assertEqual(options.joints.tension_kj.external, 0.42)
+        options = AnalysisOptions(joints={'tension_kj': {'top_internal': 0.5}})
+        self.assertEqual(options.joints.tension_kj.top_internal, 0.5)
+        self.assertEqual(options.joints.tension_kj.top_external, 0.42)
         self.assertEqual(options.joints.compression_kj, 0.6)
 
     def test_ultimate_rotation_must_exceed_yielding(self):
@@ -78,7 +80,8 @@ class AnalysisOptionsTests(unittest.TestCase):
     def test_every_algorithm_value_has_an_enum_member(self):
         self.assertEqual({a.value for a in analysis.SubHyerarchyAlg}, {'tot', 'avg', 'low'})
         self.assertEqual({a.value for a in analysis.SubStiffnessAlg}, {'avg', 'low'})
-        self.assertEqual({a.value for a in analysis.ShearFormula}, {'NTC2018', 'NZSEE2017'})
+        self.assertEqual({a.value for a in analysis.ShearFormula}, {'NTC2018', 'NZSEE2017', 'ASCE41'})
+        self.assertEqual({a.value for a in analysis.DomainMNAlg}, {'four_points', 'analytic'})
 
     def test_options_feed_the_strategies(self):
         settings = AnalysisSettings.from_options(AnalysisOptions(
@@ -100,8 +103,8 @@ class EnumTests(unittest.TestCase):
 
     def test_node_types_match_config_keys(self):
         kj_keys = set(analysis.TensionKj.model_fields)
-        # base columns have no tension coefficient: their joint is the column base
-        self.assertEqual({n.value for n in NodeType} - {'base'}, kj_keys)
+        # only the roof joints take kj from the input (NZSEE model): intermediate floors use 0.8 / anchorage
+        self.assertEqual({n.value for n in NodeType if n.value.startswith('top')}, kj_keys)
 
     def test_element_type_values(self):
         self.assertEqual(ElementType.AboveColumn.value, 'abovecolumn')

@@ -10,7 +10,7 @@ Changes from Michele's original implementation (commit 1a29efe):
 - Documented units, and `__add__` interpolates both curves with a single vectorised `np.interp`
   call instead of one call per displacement; same values, base shears returned as a plain list.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -25,11 +25,15 @@ class FrameCapacity:
         mass (float): effective mass [t]
         disp (list[float]): displacement points of the curve [m]
         base_shear (list[float]): base shear at each displacement point [kN]
+        profile_y, profile_u (list[float]): floor displacements [m] at yield and at ultimate assumed by the
+            mechanism (empty when the mechanism does not provide them)
     """
     name: str
     mass: float
     disp: list[float]
     base_shear: list[float]
+    profile_y: list[float] = field(default_factory=list)
+    profile_u: list[float] = field(default_factory=list)
 
     def __mul__(self, other: float) -> 'FrameCapacity':
         """

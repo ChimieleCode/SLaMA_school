@@ -1,10 +1,10 @@
 """
-Legacy mixed sidesway variants that reduce the base shear at yielding (pending deprecation).
+Mixed sidesway variants that reduce the base shear at yielding.
 
 Contains the two-point mechanisms `mixed_sidesway_low_yielding` and `mixed_sidesway_sub_stiff`
-(displacement [m], base shear [kN]); both are tagged `PendingDeprecationWarning` with PEP 702
-`deprecated`, so editors strike them through. Use `mixed_sidesway` (src/capacity/mixed_sway.py), the
-mechanism selectable by the analysis file, instead.
+(displacement [m], base shear [kN]). `mixed_sidesway_low_yielding` is tagged `PendingDeprecationWarning`
+with PEP 702 `deprecated`; `mixed_sidesway_sub_stiff` (SLaMA_stiffness, Matteoni et al. 2023, Sec. 3.2) is
+selectable as `mechanism: sub_stiffness_sidesway`.
 
 Changes from Michele's original implementation (commit 1a29efe):
 - Tagged as pending deprecation (`typing_extensions.deprecated` on both mechanisms): they are not
@@ -109,19 +109,20 @@ def mixed_sidesway_low_yielding(
     )
 
 
-@deprecated(
-    'Pending deprecation: legacy two-point mixed sidesway that yields with the subassembly stiffness; '
-    'use `mixed_sidesway` (src.capacity.mixed_sway) instead.',
-    category=PendingDeprecationWarning
-)
 def mixed_sidesway_sub_stiff(
     sub_factory: StiffSubassemblyProvider,
     frame: FrameModel,
     direction: Direction = Direction.Positive) -> FrameCapacity:
     """
-    Computes the mixed sidesway considering subassembley stiffness
+    Computes the mixed sidesway considering subassembly stiffness (SLaMA_stiffness)
 
-    Pending deprecation: legacy variant, use `mixed_sidesway`.
+    Source: Matteoni M., Pedone L., D'Amore S., Pampanin S. (2023). Simplified analytical/mechanical
+    procedure for the residual capacity assessment of earthquake-damaged RC frames. COMPDYN 2023,
+    Sec. 3.2 and Figs. 4-5. Subassembly stiffness of Eq. 1 (strategy `subassembly.stiffness = avg`,
+    `total_stiffness`); the yield rotation of each subassembly is its moment over that stiffness; the
+    critical subassembly has the lowest one; at that rotation every subassembly and base column
+    contributes its elastic share; the ultimate point is the classical SLaMA one.
+    Selectable as `mechanism: sub_stiffness_sidesway`.
 
     The frame yields at the lowest of the base column yielding rotations and the
     subassembly moment-over-stiffness rotations; subassembly moments at yielding follow

@@ -20,6 +20,9 @@ Changes from Michele's original implementation (commit 1a29efe):
   `get_steel`, `get_section_type`, `get_section_data` -> attributes `concrete`, `steel`, `section_type`,
   `data`.
 - Materials are typed with the `ConcreteModel`/`SteelModel` Protocols; docstrings state units.
+
+The shear strategy receives the section type: the codes give different expressions for beams and
+columns (NZSEE 2017 Eqs. C5.26 and C5.27, degradation of the concrete contribution).
 """
 from dataclasses import dataclass
 from functools import cache
@@ -52,6 +55,7 @@ class RCSectionData:
         Ast: area of the stirrup legs [m2]
         s: stirrup spacing [m]
         name: identifier of the section
+        stirrup_hook_angle: angle of the stirrup hooks [deg], None if assumed properly closed
     """
     h               : float
     b               : float
@@ -62,6 +66,7 @@ class RCSectionData:
     Ast             : float
     s               : float
     name            : str
+    stirrup_hook_angle : float | None = None
 
 
 # -----------------------------------------------------
@@ -83,16 +88,16 @@ def _mn_domain(model: MNDomainStrategy, data: RCSectionData, concrete: ConcreteM
 
 @cache
 def _shear_capacity(model: ShearStrategy, data: RCSectionData, concrete: ConcreteModel,
-                    steel: SteelModel, L: float, axial: float) -> ShearEnvelope:
+                    steel: SteelModel, L: float, axial: float, section_type: SectionType) -> ShearEnvelope:
     """Cached call of a shear strategy, keyed on the value of every argument"""
-    return model(data, concrete, steel, L, axial)
+    return model(data, concrete, steel, L, axial, section_type)
 
 
 @cache
 def _plastic_hinge_length(model: PlasticHingeStrategy, data: RCSectionData,
-                          steel: SteelModel, L: float) -> float:
+                          steel: SteelModel, L: float, concrete: ConcreteModel) -> float:
     """Cached call of a plastic hinge strategy, keyed on the value of every argument"""
-    return model(data, steel, L)
+    return model(data, steel, L, concrete)
 
 
 def clear_section_caches() -> None:
@@ -117,6 +122,7 @@ class RCSection:
         mn_model: M-N domain strategy
         shear_model: shear capacity strategy
         hinge_model: plastic hinge length strategy
+        negative_moment_factor: multiplier of the negative moments (slab flange of beams), 1 if none
     """
     data: RCSectionData
     concrete: ConcreteModel
@@ -126,6 +132,7 @@ class RCSection:
     mn_model: MNDomainStrategy
     shear_model: ShearStrategy
     hinge_model: PlasticHingeStrategy
+    negative_moment_factor: float = 1.0
 
     @property
     def height(self) -> float:
@@ -153,10 +160,16 @@ class RCSection:
         Returns:
             Moments [kNm] and curvatures [1/m] at yielding and capacity
         """
-        return _moment_curvature(
+        mc = _moment_curvature(
             self.mc_model, self.data, self.concrete, self.steel,
             direction, round(axial, ndigits=2)
         )
+        if direction is Direction.Negative and self.negative_moment_factor != 1.0:
+            # flange effect of the slab on the negative moment of beams (Gentile et al. 2021: +30%;
+            # NZSEE 2017 C5.5.2.1: +50% as a first approximation)
+            f = self.negative_moment_factor
+            mc = MomentCurvature(mom_y=f * mc.mom_y, mom_c=f * mc.mom_c, phi_y=mc.phi_y, phi_c=mc.phi_c)
+        return mc
 
     def mn_domain(self, direction: Direction = Direction.Positive) -> MNDomain:
         """
@@ -206,7 +219,7 @@ class RCSection:
         """
         return _shear_capacity(
             self.shear_model, self.data, self.concrete, self.steel,
-            round(L, ndigits=2), round(axial, ndigits=2)
+            round(L, ndigits=2), round(axial, ndigits=2), self.section_type
         )
 
     def plastic_hinge_length(self, L: float) -> float:
@@ -219,7 +232,7 @@ class RCSection:
         Returns:
             Plastic hinge length [m]
         """
-        return _plastic_hinge_length(self.hinge_model, self.data, self.steel, L)
+        return _plastic_hinge_length(self.hinge_model, self.data, self.steel, L, self.concrete)
 
     def __str__(self) -> str:
         """Multi-line description of the data and materials"""

@@ -85,7 +85,8 @@ def to_section_data(validated: BasicSectionInput) -> RCSectionData:
         eq_bar_diameter=validated.eq_bar_diameter,
         Ast=validated.Ast,
         s=validated.s,
-        name=validated.name
+        name=validated.name,
+        stirrup_hook_angle=validated.stirrup_hook_angle
     )
 
 
@@ -130,10 +131,23 @@ def to_hazard_parameters(validated: NTC2018HazardInput) -> NTC2018HazardParamete
     )
 
 
+def to_materials(validated) -> tuple[dict, dict]:
+    """
+    Concretes and steels of the `materials` key by name (lists are allowed)
+
+    Returns:
+        (concretes, steels): dicts name -> material, in input order (the first is the default)
+    """
+    def as_list(x):
+        return x if isinstance(x, list) else [x]
+    return ({c.name: to_concrete(c) for c in as_list(validated.concrete)},
+            {s.name: to_steel(s) for s in as_list(validated.steel)})
+
+
 def build_frame_sections(
         validated: BasicSectionCollectionInput,
-        concrete: Concrete,
-        steel: Steel,
+        concrete: Concrete | dict,
+        steel: Steel | dict,
         settings: AnalysisSettings) -> FrameSections:
     """
     Builds the column and beam sections of the frames with the analysis strategies
@@ -147,17 +161,30 @@ def build_frame_sections(
     Returns:
         FrameSections: sections in the order of the input file, indexed by the element tags of the frames
     """
+    concretes = concrete if isinstance(concrete, dict) else {concrete.name: concrete}
+    steels = steel if isinstance(steel, dict) else {steel.name: steel}
+
+    def pick(materials: dict, name: str | None, kind: str):
+        if name is None:
+            return next(iter(materials.values()))
+        if name not in materials:
+            raise ValueError(f'{kind} {name!r} of a section is not among the materials {list(materials)}')
+        return materials[name]
+
     def make_section(section: BasicSectionInput, section_type: SectionType) -> RCSection:
         """Builds one reinforced concrete section of the given type"""
+        is_column = section_type is SectionType.Column
         return RCSection(
             data=to_section_data(section),
-            concrete=concrete,
-            steel=steel,
+            concrete=pick(concretes, section.concrete_id, 'concrete'),
+            steel=pick(steels, section.steel_id, 'steel'),
             section_type=section_type,
-            mc_model=settings.moment_curvature,
-            mn_model=settings.mn_domain,
+            mc_model=(settings.column_moment_curvature or settings.moment_curvature) if is_column
+            else settings.moment_curvature,
+            mn_model=(settings.column_mn_domain or settings.mn_domain) if is_column else settings.mn_domain,
             shear_model=settings.shear,
-            hinge_model=settings.plastic_hinge
+            hinge_model=settings.plastic_hinge,
+            negative_moment_factor=1.0 if is_column else settings.beam_negative_moment_factor
         )
 
     return FrameSections(

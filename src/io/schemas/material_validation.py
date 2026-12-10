@@ -50,5 +50,7 @@ class SimpleMaterialInput(BaseModel):
     """
     Input data validation for the `materials` key of the input file: `concrete` and `steel`
     """
-    concrete    : SimpleConcreteInput
-    steel       : SimpleSteelInput
+    # a list of materials is allowed; each section picks one with `concrete_id` /
+    # `steel_id` (the first of the list when the section names none)
+    concrete    : SimpleConcreteInput | list[SimpleConcreteInput]
+    steel       : SimpleSteelInput | list[SimpleSteelInput]

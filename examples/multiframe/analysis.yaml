@@ -70,11 +70,13 @@ analysis:
     stiffness: avg
 
   joints:
-    # Coefficient kj [-] of the joint principal tensile stress, by node type
-    # (internal / external: intermediate floors; top_*: roof floor)
+    # Joint model: nzsee (NZSEE 2017 C5.5.3, principal stresses) or rigid (the joints never govern)
+    model: nzsee
+    # Anchorage of the beam bars in exterior joints: bent_in (kj 0.4), bent_away (0.3), plain_hooked (0.2);
+    # interior joints of the intermediate floors take kj 0.8
+    exterior_anchorage: plain_hooked
+    # Coefficient kj [-] of the principal tensile stress of the roof joints
     tension_kj:
-      internal: 0.8
-      external: 0.42
       top_internal: 0.42
       top_external: 0.42
     compression_kj: 0.6             # coefficient of the joint principal compressive stress [-]

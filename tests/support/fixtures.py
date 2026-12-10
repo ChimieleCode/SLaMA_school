@@ -49,7 +49,8 @@ GOLDEN_DIR = Path(__file__).resolve().parent / 'golden'
 RTOL_CLOSED_FORM = 1e-9
 RTOL_SOLVER = 1e-6
 
-OPTIONS = AnalysisOptions()
+# the golden numbers are those of the original model: four-point M-N domain (the default is 'analytic')
+OPTIONS = AnalysisOptions(sections={'mn_domain': 'four_points'})
 SETTINGS = AnalysisSettings.from_options(OPTIONS)
 
 # Option names used by the analysis file mapped to the strategies they select

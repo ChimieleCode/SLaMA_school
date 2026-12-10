@@ -214,7 +214,8 @@ class MechanismTypeTests(unittest.TestCase):
 
     def test_enum_values_match_the_cli_choices(self):
         self.assertEqual([m.value for m in MechanismType],
-                         ['mixed_sidesway', 'no_shear_sidesway', 'column_sidesway', 'beam_sidesway'])
+                         ['mixed_sidesway', 'no_shear_sidesway', 'column_sidesway', 'beam_sidesway', 'refined_sidesway',
+                          'sub_stiffness_sidesway', 'integrated_sidesway'])
 
     def solve(self, mechanism):
         return MECHANISMS[mechanism](sub_factory=self.factory, frame=self.frame)

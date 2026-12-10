@@ -3,7 +3,8 @@ Moment-rotation strategy with shear interaction.
 
 `shear_interaction_moment_rotation` builds the idealised moment-rotation of an element end (moments in kNm,
 rotations in rad): yielding rotation phi_y * L / 6 plus plastic rotation over the plastic hinge length,
-cut by the shear envelope (V * L / 2) when shear degrades first. `failure` tells which mechanism governs.
+cut by the shear envelope (member shear (M_end + M_other) / L, see `member_shear.py`) when shear
+degrades first. `failure` tells which mechanism governs.
 
 Changes from Michele's original implementation (commit 1a29efe):
 - Moved from `BasicElement.moment_rotation` in src/elements/basic_element.py and turned into a plain
@@ -15,10 +16,11 @@ Changes from Michele's original implementation (commit 1a29efe):
 - Local `shear_interaction` (the intersection point) renamed `intersection_point` to avoid shadowing.
 """
 
+from src.elements.models.member_shear import cut_by_shear
+from src.subassembly.common import flip_direction
 from src.elements.protocols import ElementModel, End
 from src.elements.results import MomentRotation
 from src.enums import Direction, FailureType
-from src.utils import intersection
 
 
 def shear_interaction_moment_rotation(
@@ -32,8 +34,8 @@ def shear_interaction_moment_rotation(
     Moment-rotation envelope of an element, limited by its shear capacity when requested
 
     Yielding rotation is phi_y * L / 6; the plastic rotation is the curvature beyond yielding
-    over the plastic hinge length. The shear capacity is converted to a moment with V * L / 2
-    (double curvature) and the resulting envelope cuts the flexural curve when shear degrades first.
+    over the plastic hinge length. The shear capacity is compared with the member shear
+    (M_end + M_other) / L (`member_shear.py`) and cuts the flexural curve when shear degrades first.
 
     Args:
         element: member whose end hinge is analysed
@@ -76,97 +78,18 @@ def shear_interaction_moment_rotation(
         axial=axial
     )
 
-    # Compute the envelope in terms of moment-rotation
-    shear_moment_cap_undamaged = shear_capacity.cap_undamaged * L/2
-    shear_moment_cap_residual = shear_capacity.cap_residual * L/2
-
+    flexure = MomentRotation(
+        mom_y=moment_curvature.mom_y,
+        mom_c=moment_curvature.mom_c,
+        rot_y=yielding_rotation,
+        rot_c=capping_rotation,
+        failure=FailureType.Moment
+    )
     shear_rotation_undamaged = yielding_rotation + (shear_capacity.duc_undamaged - 1) * plastic_hinge * moment_curvature.phi_y
     shear_rotation_residual = yielding_rotation + (shear_capacity.duc_residual - 1) * plastic_hinge * moment_curvature.phi_y
-
-    # Residual capacity shear is higher than maximum capacity of section, no shear interaction
-    if shear_moment_cap_residual >= moment_curvature.mom_c:
-        return MomentRotation(
-            mom_y=moment_curvature.mom_y,
-            mom_c=moment_curvature.mom_c,
-            rot_y=yielding_rotation,
-            rot_c=capping_rotation,
-            failure=FailureType.Moment
-        )
-
-    # The elastic strength of section is higher than the elastic capacity in shear
-    # Shear interaction in elastic loading
-    if shear_moment_cap_undamaged <= moment_curvature.mom_y:
-        failure_rotation = shear_moment_cap_undamaged * yielding_rotation / moment_curvature.mom_y
-        return MomentRotation(
-            mom_y=shear_moment_cap_undamaged,
-            mom_c=shear_moment_cap_undamaged,
-            rot_y=failure_rotation,
-            rot_c=failure_rotation,
-            failure=FailureType.ShearFragile
-        )
-
-    # The section reaches his ductility in moment before the shear degradation and cannot reach the shear capacity
-    # No shear interaction is possible
-    if (shear_rotation_undamaged >= capping_rotation)\
-        and (shear_moment_cap_undamaged >= moment_curvature.mom_c):
-
-        return MomentRotation(
-            mom_y=moment_curvature.mom_y,
-            mom_c=moment_curvature.mom_c,
-            rot_y=yielding_rotation,
-            rot_c=capping_rotation,
-            failure=FailureType.Moment
-        )
-
-    shear_interaction_slope = (shear_moment_cap_residual - shear_moment_cap_undamaged)\
-                               / (shear_rotation_residual - shear_rotation_undamaged)
-    moment_interaction_slope = (moment_curvature.mom_c - shear_moment_cap_undamaged)\
-                                / (capping_rotation - shear_rotation_undamaged)
-
-    # No intersection in the degrading part
-    # No shear interaction
-    if shear_interaction_slope >= moment_interaction_slope:
-        return MomentRotation(
-            mom_y=moment_curvature.mom_y,
-            mom_c=moment_curvature.mom_c,
-            rot_y=yielding_rotation,
-            rot_c=capping_rotation,
-            failure=FailureType.Moment
-        )
-
-    shear_envelope_moment = (shear_moment_cap_undamaged, shear_moment_cap_undamaged, shear_moment_cap_residual)
-    shear_envelope_rotation = (0, shear_rotation_undamaged, shear_rotation_residual)
-
-    beam_curve_moment = (0, moment_curvature.mom_y, moment_curvature.mom_c)
-    beam_curve_rotation = (0, yielding_rotation, capping_rotation)
-
-    # Beam ductility overshoots the shear envelope I adjust the shear envelope
-    if shear_rotation_residual <= capping_rotation:
-        # extension of shear interaction definition
-        shear_envelope_rotation += (capping_rotation,)
-        shear_envelope_moment += (shear_moment_cap_residual,)
-
-    intersection_point = intersection(
-        beam_curve_rotation,
-        beam_curve_moment,
-        shear_envelope_rotation,
-        shear_envelope_moment
-    )
-
-    if intersection_point is None:
-        return MomentRotation(
-            mom_y=moment_curvature.mom_y,
-            mom_c=moment_curvature.mom_c,
-            rot_y=yielding_rotation,
-            rot_c=capping_rotation,
-            failure=FailureType.Moment
-        )
-
-    rot_c, mom_c = intersection_point
-    return MomentRotation(
-        mom_y=moment_curvature.mom_y,
-        mom_c=mom_c,
-        rot_y=yielding_rotation,
-        rot_c=rot_c,
-        failure=FailureType.ShearDuctile
-    )
+    # Shear of the member from its equilibrium, (M_end + M_other) / L, with the other end bending in the opposite
+    # direction (see member_shear.py).
+    other = shear_interaction_moment_rotation(element, end, flip_direction(direction), axial, False)
+    capacity = [(0.0, shear_capacity.cap_undamaged), (shear_rotation_undamaged, shear_capacity.cap_undamaged),
+                (shear_rotation_residual, shear_capacity.cap_residual)]
+    return cut_by_shear(flexure, other, L, capacity)

@@ -18,6 +18,7 @@ Changes from Michele's original implementation (commit 1a29efe):
 - Elements are typed with `ElementModel` and read through `section_at(End...)`; docstrings added.
 """
 
+import warnings
 from dataclasses import dataclass, field
 from functools import cache
 
@@ -91,6 +92,12 @@ class Subassembly:
             assert self.left_beam is not None
 
             if self.left_beam.section_at(End.J).depth != self.right_beam.section_at(End.I).depth:
+                if getattr(self.joint, 'allow_unequal_beams', False):
+                    # `joints.unequal_beam_depths`: the joint conversion factor
+                    # uses the larger beam height and the smaller effective depth (conservative)
+                    warnings.warn(f'node {self.node}: beams of different depth, the joint uses the larger '
+                                  'height and the smaller effective depth', stacklevel=2)
+                    return
                 raise UnsupportedGeometryError(
                     'All the beams of a floor must have the same depth in order to '
                     'work with this node formulation'

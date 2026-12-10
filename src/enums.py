@@ -115,3 +115,6 @@ class MechanismType(Enum):
     NoShearSway    = 'no_shear_sidesway'
     ColumnSidesway = 'column_sidesway'
     BeamSidesway   = 'beam_sidesway'
+    RefinedSidesway = 'refined_sidesway'   # SLaMA_refined, Gentile et al. (2021)
+    SubStiffnessSidesway = 'sub_stiffness_sidesway'   # SLaMA_stiffness, Matteoni et al. (2023), Sec. 3.2
+    IntegratedSidesway = 'integrated_sidesway'   # SLaMA_integrated: SLaMA_stiffness yield + Gentile (2021) shape

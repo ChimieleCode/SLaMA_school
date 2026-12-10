@@ -253,56 +253,76 @@ class DomainInterpolationTests(unittest.TestCase):
 
 
 class ShearCapacityNZSEE2017Tests(unittest.TestCase):
-    """Hand arithmetic for a 0.30 x 0.50 section: d = 0.47, d' = 0.03, lever depth 0.44 m."""
+    """
+    Hand arithmetic of NZSEE 2017 Eqs. C5.24-C5.35 for a 0.30 x 0.50 section (cover 0.03, d = 0.47):
+    beams Vc on 0.8 bw d with gamma 0.29 -> 0.05 (ductility 3 -> 15) and Vs = Av fy d / s; columns Vc
+    on 0.8 b h with gamma 0.29 -> 0.05 (3 -> 15), Vs = Av fy D'' cot30 / s with D'' = h - 2 cover.
+    alpha = 3 - Lv / h with Lv = L / 2, between 1 and 1.5.
+    """
 
     @staticmethod
-    def concrete_term(gamma, alpha, beta):
-        # gamma * alpha * beta * 0.8 * (d - d') * b * sqrt(fc[MPa]) * 1000
-        return gamma * alpha * beta * 0.8 * 0.44 * 0.3 * math.sqrt(25.) * 1000.
+    def concrete_term(gamma, alpha, beta, area=0.3 * 0.47):
+        # gamma * alpha * beta * sqrt(fc[MPa]) * 0.8 Ag * 1000, Ag = bw d for beams
+        return gamma * alpha * beta * math.sqrt(25.) * 1000. * 0.8 * area
 
-    STEEL_TERM = 5.65e-5 * 466000. * 0.44 / 0.25          # Ast fy (d - d') / s
+    STEEL_TERM = 5.65e-5 * 466000. * 0.47 / 0.25                                  # beams: Av fy d / s
+    COLUMN_STEEL_TERM = 5.65e-5 * 466000. * 0.44 / 0.25 / math.tan(math.radians(30.))
     BETA = 0.5 + 20 * (0.0006 + 0.0004) / (0.3 * 0.5)
 
     def setUp(self):
         self.section = fx.make_section()
 
     def test_slender_element_has_alpha_one(self):
-        # L/h = 4 -> 3 - 4 < 1 -> alpha = 1
-        shear = self.section.shear_capacity(L=2.0, axial=0.)
+        # Lv/h = (4 / 2) / 0.5 = 4 -> 3 - 4 < 1 -> alpha = 1
+        shear = self.section.shear_capacity(L=4.0, axial=0.)
         self.assertAlmostEqual(shear.cap_undamaged, 0.85 * (self.concrete_term(0.29, 1., self.BETA) + self.STEEL_TERM), places=9)
         self.assertAlmostEqual(shear.cap_residual, 0.85 * (self.concrete_term(0.05, 1., self.BETA) + self.STEEL_TERM), places=9)
 
     def test_squat_element_has_alpha_capped_at_one_and_a_half(self):
-        # L/h = 1.2 -> 3 - 1.2 = 1.8 -> capped at 1.5
+        # Lv/h = 0.3 / 0.5 = 0.6 -> 3 - 0.6 = 2.4 -> capped at 1.5
         shear = self.section.shear_capacity(L=0.6, axial=0.)
         self.assertAlmostEqual(shear.cap_undamaged, 0.85 * (self.concrete_term(0.29, 1.5, self.BETA) + self.STEEL_TERM), places=9)
 
     def test_intermediate_element_has_alpha_between_the_limits(self):
-        # L/h = 1.8 -> alpha = 1.2
-        shear = self.section.shear_capacity(L=0.9, axial=0.)
+        # Lv/h = 0.9 / 0.5 = 1.8 -> alpha = 1.2
+        shear = self.section.shear_capacity(L=1.8, axial=0.)
         self.assertAlmostEqual(shear.cap_undamaged, 0.85 * (self.concrete_term(0.29, 1.2, self.BETA) + self.STEEL_TERM), places=9)
 
     def test_beta_is_capped_at_one_for_heavy_longitudinal_reinforcement(self):
         section = fx.make_section(As=0.004, As1=0.004)
-        shear = section.shear_capacity(L=2.0, axial=0.)
+        shear = section.shear_capacity(L=4.0, axial=0.)
         self.assertAlmostEqual(shear.cap_undamaged, 0.85 * (self.concrete_term(0.29, 1., 1.) + self.STEEL_TERM), places=9)
 
-    def test_axial_force_adds_a_linear_term(self):
-        base = self.section.shear_capacity(L=2.0, axial=0.)
-        loaded = self.section.shear_capacity(L=2.0, axial=100.)
-        # N (h - 0.15 h) / L, times the 0.85 safety factor
+    def test_column_uses_gross_area_and_30_degree_truss(self):
+        column = fx.make_section(SectionType.Column, **fx.BEAM_DATA)    # same 0.30 x 0.50 section
+        shear = column.shear_capacity(L=4.0, axial=0.)
+        expected = 0.85 * (self.concrete_term(0.29, 1., self.BETA, area=0.3 * 0.5) + self.COLUMN_STEEL_TERM)
+        self.assertAlmostEqual(shear.cap_undamaged, expected, places=9)
+
+    def test_axial_force_adds_a_linear_term_to_columns(self):
+        column = fx.make_section(SectionType.Column, **fx.BEAM_DATA)    # same 0.30 x 0.50 section
+        base = column.shear_capacity(L=2.0, axial=0.)
+        loaded = column.shear_capacity(L=2.0, axial=100.)
+        # N (h - 0.15 h) / L, times the 0.85 factor
         increment = 0.85 * 100. * (0.5 - 0.15 * 0.5) / 2.0
         self.assertAlmostEqual(loaded.cap_undamaged - base.cap_undamaged, increment, places=9)
         self.assertAlmostEqual(loaded.cap_residual - base.cap_residual, increment, places=9)
 
-    def test_steel_term_is_shared_between_undamaged_and_residual(self):
-        shear = self.section.shear_capacity(L=2.0, axial=0.)
-        difference = shear.cap_undamaged - shear.cap_residual
-        self.assertAlmostEqual(difference, 0.85 * (0.29 - 0.05) * self.BETA * 0.8 * 0.44 * 0.3 * 5000., places=9)
+    def test_tensile_axial_force_gives_no_contribution(self):
+        column = fx.make_section(SectionType.Column, **fx.BEAM_DATA)    # same 0.30 x 0.50 section
+        self.assertAlmostEqual(column.shear_capacity(L=2.0, axial=-100.).cap_undamaged,
+                               column.shear_capacity(L=2.0, axial=0.).cap_undamaged, places=9)
 
-    def test_ductility_limits_are_constants(self):
-        shear = self.section.shear_capacity(L=2.0)
-        self.assertEqual((shear.duc_undamaged, shear.duc_residual), (3, 15))
+    def test_steel_term_is_shared_between_undamaged_and_residual(self):
+        shear = self.section.shear_capacity(L=4.0, axial=0.)
+        difference = shear.cap_undamaged - shear.cap_residual
+        self.assertAlmostEqual(difference, 0.85 * (0.29 - 0.05) * self.BETA * 5000. * 0.8 * 0.3 * 0.47, places=9)
+
+    def test_ductility_limits_of_beams_and_columns(self):
+        beam = self.section.shear_capacity(L=2.0)
+        column = fx.make_section(SectionType.Column, **fx.BEAM_DATA).shear_capacity(L=2.0)
+        self.assertEqual((beam.duc_undamaged, beam.duc_residual), (3, 15))
+        self.assertEqual((column.duc_undamaged, column.duc_residual), (3, 15))
 
     def test_length_and_axial_are_rounded_to_two_decimals(self):
         self.assertEqual(self.section.shear_capacity(2.004, 10.004), self.section.shear_capacity(2.0, 10.0))
@@ -315,10 +335,10 @@ class ShearCapacityNZSEE2017Tests(unittest.TestCase):
     def test_result_is_a_shear_envelope(self):
         self.assertIsInstance(self.section.shear_capacity(2.0), ShearEnvelope)
 
-    def test_ntc2018_formulation_is_declared_but_not_implemented(self):
+    def test_ntc2018_formulation_resolves_to_the_circolare_model(self):
+        from src.sections.models.ntc2018_shear import ntc2018_shear
         options = AnalysisOptions(sections={'shear': 'NTC2018'})
-        with self.assertRaises(NotImplementedError):
-            AnalysisSettings.from_options(options)
+        self.assertIs(AnalysisSettings.from_options(options).shear, ntc2018_shear)
 
 
 class PlasticHingeLengthTests(unittest.TestCase):

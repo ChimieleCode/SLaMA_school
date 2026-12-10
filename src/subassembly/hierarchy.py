@@ -21,11 +21,13 @@ Changes from Michele's original implementation (commit 1a29efe):
 """
 
 from collections.abc import Callable
+import math
 from functools import partial
 
 from src.elements.protocols import End
 from src.enums import Direction, ElementType, NodeType
 from src.subassembly.common import find_weakest, flip_direction
+from src.subassembly.joint_drift import joint_subassembly_rotations
 from src.subassembly.results import SubHierarchy
 from src.subassembly.subassembly import Subassembly
 from src.utils import analytical_intersection
@@ -111,7 +113,7 @@ def _grouped_hierarchy(sub: Subassembly,
     _delta_axial_curve = partial(sub.delta_axial_moment,
                                  direction=direction)
 
-    joint_capacity_axial = analytical_intersection(
+    joint_capacity_axial = sub.axial if math.isinf(sub.joint_moment_capacity(sub.axial)) else analytical_intersection(
         sub.axial,
         function_1=sub.joint_moment_capacity,
         function_2=_delta_axial_curve
@@ -129,7 +131,9 @@ def _grouped_hierarchy(sub: Subassembly,
     )
 
     capacities = {
-        ElementType.Joint: _delta_axial_curve(joint_capacity_axial),
+        # a rigid joint (`joints.model = rigid`) has infinite capacity and never governs
+        ElementType.Joint: math.inf if math.isinf(sub.joint_moment_capacity(sub.axial))
+        else _delta_axial_curve(joint_capacity_axial),
         ElementType.Column: _delta_axial_curve(column_capacity_axial),
         ElementType.Beam: _delta_axial_curve(beam_capacity_axial)
     }
@@ -141,7 +145,8 @@ def _grouped_hierarchy(sub: Subassembly,
 
     # find rotations of weakest element
     if weakest == ElementType.Joint:
-        rot_y, rot_c = sub.joint.rotations(sub)
+        # joints.rotation_reference = panel: gamma + elastic beams and columns (Pampanin et al. 2003, Eq. 2)
+        rot_y, rot_c = joint_subassembly_rotations(sub, direction)
     elif weakest == ElementType.Beam:
         left = (
             sub.left_beam.moment_rotation(
@@ -359,13 +364,16 @@ def lowest_hierarchy(
     )
     capacities[ElementType.BelowColumn] = delta_axial_curve(below_column_capacity_axial)
 
-    # Joint
-    joint_capacity_axial = analytical_intersection(
-        sub.axial,
-        sub.joint_moment_capacity,
-        delta_axial_curve
-    )
-    capacities[ElementType.Joint] = delta_axial_curve(joint_capacity_axial)
+    # Joint (a rigid joint, `joints.model = rigid`, has infinite capacity and never governs)
+    if math.isinf(sub.joint_moment_capacity(sub.axial)):
+        capacities[ElementType.Joint] = math.inf
+    else:
+        joint_capacity_axial = analytical_intersection(
+            sub.axial,
+            sub.joint_moment_capacity,
+            delta_axial_curve
+        )
+        capacities[ElementType.Joint] = delta_axial_curve(joint_capacity_axial)
 
     # Find weakest
     weakest = find_weakest(capacities)
@@ -374,7 +382,8 @@ def lowest_hierarchy(
 
     # find rotations of weakest element
     if weakest == ElementType.Joint:
-        rot_y, rot_c = sub.joint.rotations(sub)
+        # joints.rotation_reference = panel: gamma + elastic beams and columns (Pampanin et al. 2003, Eq. 2)
+        rot_y, rot_c = joint_subassembly_rotations(sub, direction)
     elif weakest == ElementType.LeftBeam:
         # a capacity is only stored for elements that exist
         assert sub.left_beam is not None
